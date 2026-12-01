@@ -50,7 +50,8 @@
     <service
         android:name="com.divintyinteractive.ditunnel.DiTunnelProbeService"
         android:process=":probe"
-        android:exported="false" />
+        android:exported="false"
+        android:permission="android.permission.BIND_VPN_SERVICE" />
     <service
         android:name="com.divintyinteractive.ditunnel.DiTunnelAwgService"
         android:process=":awg"
