@@ -14,8 +14,10 @@ namespace DiTunnel.Platform.Android;
 internal static class AndroidXrayProbeRunner
 {
     private static readonly SemaphoreSlim RuntimeGate = new(1, 1);
-    // The Go resolver can retain an in-flight callback even after ResetDNS.
+    // Xray's controller registry is process-wide. Register once and retain the
+    // object because Go DNS may keep an in-flight callback even after ResetDNS.
     private static readonly BoundSocketController DnsController = new();
+    private static bool controllerRegistered;
 
     public static async Task<ServerProbeResult> MeasureAsync(Context context, ImportedProfile profile, CancellationToken cancellationToken)
     {
@@ -29,7 +31,6 @@ internal static class AndroidXrayProbeRunner
         var watch = Stopwatch.StartNew();
         var stage = "Профиль";
         ConnectivityManager? manager = null;
-        var bound = false;
         var configuringDns = false;
         var startingXray = false;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -43,22 +44,26 @@ internal static class AndroidXrayProbeRunner
             if (network is null) return ProbePolicy.NetworkUnavailable("HTTPS", watch.Elapsed.TotalMilliseconds, "Android");
 
             stage = "DNS сервера";
-            var address = IPAddress.TryParse(configuration.ServerHost, out var ip) ? ip.ToString()
-                : (await Task.Run(() => network.GetAllByName(configuration.ServerHost), cancellationToken)
-                    .WaitAsync(AndroidProbePolicy.XrayDnsBudget, cancellationToken))?
-                    .OrderBy(item => item.HostAddress?.Contains(':') == true ? 1 : 0).FirstOrDefault()?.HostAddress;
-            if (address is null) throw new AndroidProbeException(stage, "Dns");
+            var address = (await AndroidPhysicalNetwork.ResolveAsync(network, configuration.ServerHost, cancellationToken))[0].ToString();
             cancellationToken.ThrowIfCancellationRequested();
 
             stage = "Служба проверки";
-            bound = manager.BindProcessToNetwork(network);
-            if (!bound) throw new AndroidProbeException(stage, "Connection");
+            if (!controllerRegistered)
+            {
+                global::LibXray.LibXray.RegisterDialerController(DnsController);
+                controllerRegistered = true;
+            }
+            // A probe never establishes TUN. If this app already owns VPN permission,
+            // protect its test sockets as well, so they cannot re-enter an active VPN.
+            var service = context as VpnService;
+            using var permission = service is null ? null : VpnService.Prepare(service);
+            DnsController.Binding = new(network.NetworkHandle, permission is null ? service : null);
 
             stage = "Xray";
             budget.CancelAfter(AndroidProbePolicy.XrayProfileBudget);
             var item = new AndroidProbeOutbound(configuration, address, ReserveLoopbackPort());
-            // Sockets already inherit the physical network binding. Registering no-op
-            // dialer/listener callbacks would leave them in Xray's process-wide registry.
+            // Bind outbound and resolver sockets exactly as in the VPN service.
+            // The loopback SOCKS listener and HTTP client keep their local routing.
             configuringDns = true;
             global::LibXray.LibXray.SetDNS(DnsController, "1.1.1.1:53");
             startingXray = true;
@@ -72,7 +77,7 @@ internal static class AndroidXrayProbeRunner
                 Proxy = item.Credentials.CreateProxy(item.Port), UseProxy = true, AllowAutoRedirect = false
             };
             using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-            var result = await ProbePolicy.CheckHttpClientAsync(http, budget.Token);
+            var result = await AndroidProbePolicy.CheckHttpClientAsync(http, budget.Token);
             result = result with { Diagnostics = result.Diagnostics! with { DurationMilliseconds = watch.Elapsed.TotalMilliseconds } };
             if (result.Milliseconds is null && IsOffline(manager))
                 return ProbePolicy.NetworkUnavailable("HTTPS", watch.Elapsed.TotalMilliseconds, "Android");
@@ -94,8 +99,7 @@ internal static class AndroidXrayProbeRunner
                 try { _ = Invoke("stopXray", new JsonObject()); } catch { }
             if (configuringDns)
                 try { global::LibXray.LibXray.ResetDNS(); } catch { }
-            if (bound)
-                try { _ = manager!.BindProcessToNetwork(null); } catch { }
+            DnsController.Binding = null;
         }
     }
 
@@ -138,6 +142,15 @@ internal static class AndroidXrayProbeRunner
 
     private sealed class BoundSocketController : Java.Lang.Object, global::LibXray.IDialerController
     {
-        public bool ProtectFd(long fileDescriptor) => fileDescriptor >= 0;
+        internal volatile SocketBinding? Binding;
+        public bool ProtectFd(long fileDescriptor)
+        {
+            var binding = Binding;
+            return binding is not null && fileDescriptor is >= 0 and <= int.MaxValue
+                && (binding.Service is null || binding.Service.Protect((int)fileDescriptor))
+                && AndroidPhysicalNetwork.BindSocket(binding.NetworkHandle, fileDescriptor);
+        }
     }
+
+    private sealed record SocketBinding(long NetworkHandle, VpnService? Service);
 }

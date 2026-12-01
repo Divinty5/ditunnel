@@ -12,10 +12,10 @@ public sealed class AndroidPhysicalNetworkSelectionTests
     }
 
     [Fact]
-    public void ValidatedPhysicalNetworkIsPreferredToUnvalidatedDefault()
+    public void UserSelectedDefaultNetworkWinsOverBackgroundValidation()
     {
         var candidates = new[] { Candidate("wifi", validated: false, isDefault: true), Candidate("mobile", validated: true) };
-        Assert.Equal("mobile", PhysicalNetworkSelection.Select(candidates));
+        Assert.Equal("wifi", PhysicalNetworkSelection.Select(candidates));
     }
 
     [Fact]

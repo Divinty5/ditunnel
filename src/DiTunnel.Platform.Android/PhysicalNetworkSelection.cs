@@ -8,8 +8,8 @@ internal static class PhysicalNetworkSelection
 
     public static T? Select<T>(IEnumerable<PhysicalNetworkCandidate<T>> candidates) where T : class => candidates
         .Where(candidate => CanUse(candidate.NotVpn, candidate.Internet))
-        .OrderByDescending(candidate => candidate.Validated)
-        .ThenByDescending(candidate => candidate.IsDefault)
+        .OrderByDescending(candidate => candidate.IsDefault)
+        .ThenByDescending(candidate => candidate.Validated)
         .Select(candidate => candidate.Network)
         .FirstOrDefault();
 }

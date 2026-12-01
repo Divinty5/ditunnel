@@ -9,9 +9,9 @@ using System.Text.Json;
 
 namespace DiTunnel.Platform.Android;
 
-[Service(Name = ServiceClassName, Exported = false, Process = ":probe")]
+[Service(Name = ServiceClassName, Exported = false, Process = ":probe", Permission = global::Android.Manifest.Permission.BindVpnService)]
 [Register(ServiceClassName)]
-public sealed class DiTunnelProbeService : Service
+public sealed class DiTunnelProbeService : global::Android.Net.VpnService
 {
     public const string ServiceClassName = "com.divintyinteractive.ditunnel.DiTunnelProbeService";
     private readonly CancellationTokenSource lifetime = new();

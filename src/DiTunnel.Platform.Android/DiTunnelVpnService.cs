@@ -159,6 +159,8 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
                 while (PhysicalNetwork() is null) await Task.Delay(1000, starting.Token);
             }
             starting.Token.ThrowIfCancellationRequested();
+            var physicalNetwork = PhysicalNetwork()
+                ?? throw new InvalidOperationException("Нет доступной физической сети.");
             Stage(VpnStartupStage.Profile);
             var isAmneziaWg = AmneziaWgProfileConverter.IsAmneziaWg(request.Profile);
             var profileConfiguration = isAmneziaWg
@@ -168,7 +170,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             starting.Token.ThrowIfCancellationRequested();
             if (!isAmneziaWg) Stage(VpnStartupStage.Endpoint);
             var addresses = profileConfiguration.IsLocalProxy ? [IPAddress.Loopback]
-                : await Dns.GetHostAddressesAsync(profileConfiguration.ServerHost, starting.Token);
+                : await AndroidPhysicalNetwork.ResolveAsync(physicalNetwork, profileConfiguration.ServerHost, starting.Token);
             var serverAddress = addresses
                 .Where(address => !request.Ipv4Only || address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
                 .OrderBy(address => address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 0 : 1)
@@ -194,8 +196,11 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             ApplyApplicationRules(builder, request.SplitTunnelPolicy, PackageName);
             tunnel = builder.Establish()
                 ?? throw new InvalidOperationException("Android не создал TUN-интерфейс.");
+            if (!SetUnderlyingNetworks([physicalNetwork]))
+                throw new AndroidProbeException("TUN", "Connection");
+            physicalNetworkId = physicalNetwork.GetHashCode();
 
-            dialerController = new XrayDialerController(this);
+            dialerController = new XrayDialerController(this, physicalNetwork.NetworkHandle);
             global::LibXray.LibXray.RegisterDialerController(dialerController);
             global::LibXray.LibXray.RegisterListenerController(dialerController);
             global::LibXray.LibXray.SetDNS(dialerController, "1.1.1.1:53");
@@ -256,7 +261,6 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
     private void StartNetworkMonitor()
     {
         if (!OwnsRecovery || networkMonitor is not null) return;
-        if (amneziaRuntime is null) physicalNetworkId = PhysicalNetwork()?.GetHashCode() ?? 0;
         var manager = (global::Android.Net.ConnectivityManager)GetSystemService(ConnectivityService)!;
         networkMonitor = new PhysicalNetworkMonitor(ScheduleNetworkEvaluation);
         using var builder = new global::Android.Net.NetworkRequest.Builder();
@@ -279,8 +283,9 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             if (!OwnsRecovery || !xrayRunning) return;
             var current = PhysicalNetwork();
             if ((current?.GetHashCode() ?? 0) == physicalNetworkId) return;
-            if (amneziaRuntime is not null || current is null) await RestartForRecoveryAsync();
-            else { SetUnderlyingNetworks([current]); physicalNetworkId = current.GetHashCode(); }
+            // Existing QUIC/UDP sockets remain bound to the old network. Updating
+            // Android's VPN metadata cannot migrate them; recreate the native session.
+            await RestartForRecoveryAsync();
         }
         catch (System.OperationCanceledException) { }
         catch { if (OwnsRecovery) await RestartForRecoveryAsync(); }
@@ -577,11 +582,12 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
 
     private sealed record InvokeResponse(bool Success, string? Error);
 
-    private sealed class XrayDialerController(DiTunnelVpnService service) : Java.Lang.Object, global::LibXray.IDialerController
+    private sealed class XrayDialerController(DiTunnelVpnService service, long networkHandle) : Java.Lang.Object, global::LibXray.IDialerController
     {
         public bool ProtectFd(long fileDescriptor)
         {
-            return fileDescriptor is >= 0 and <= int.MaxValue && service.Protect((int)fileDescriptor);
+            return fileDescriptor is >= 0 and <= int.MaxValue && service.Protect((int)fileDescriptor)
+                && AndroidPhysicalNetwork.BindSocket(networkHandle, fileDescriptor);
         }
     }
 }
