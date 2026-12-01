@@ -32,6 +32,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly IServerCountryResolver? countryResolver;
     private readonly IInstalledApplicationProvider? installedApplicationProvider;
     private readonly Func<HttpClient>? directSubscriptionClient;
+    private readonly Func<HttpClient>? subscriptionClient;
     private IEnumerable<ServerItemViewModel> highlightedProfiles = [];
     private ServerItemViewModel? activeProfile;
     private ServerItemViewModel? connectingProfile;
@@ -259,7 +260,7 @@ public sealed partial class MainViewModel : ViewModelBase
     public MainViewModel() : this(null) { }
     public MainViewModel(IProfileVpnEngine? engine, IProfileStore? store = null, IServerProbe? probe = null, IServerCountryResolver? countryResolver = null,
         IInstalledApplicationProvider? installedApplicationProvider = null, AppPlatform? platform = null, UserSettings? selectionSettings = null,
-        Action? persistSelection = null, Func<HttpClient>? directSubscriptionClient = null)
+        Action? persistSelection = null, Func<HttpClient>? directSubscriptionClient = null, Func<HttpClient>? subscriptionClient = null)
     {
         this.engine = engine;
         this.selectionSettings = selectionSettings ?? UserSettings.Current;
@@ -268,6 +269,7 @@ public sealed partial class MainViewModel : ViewModelBase
         this.countryResolver = countryResolver;
         this.installedApplicationProvider = installedApplicationProvider;
         this.directSubscriptionClient = directSubscriptionClient;
+        this.subscriptionClient = subscriptionClient;
         catalog = new(store ?? new UnavailableProfileStore("Защищённое хранилище профилей не настроено."));
         probeHistory = new(catalog);
         profileProbeCoordinator = new(probe, Platform.ReleaseTarget);

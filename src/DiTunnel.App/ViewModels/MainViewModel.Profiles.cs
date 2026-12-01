@@ -223,7 +223,8 @@ public sealed partial class MainViewModel
         try
         {
             var input = ImportText.Trim();
-            var importer = new ProfileImporter();
+            using var http = subscriptionClient?.Invoke();
+            var importer = http is null ? new ProfileImporter() : new ProfileImporter(http);
             var isSubscription = Uri.TryCreate(input, UriKind.Absolute, out var uri) && uri.Scheme == "https";
             var sourceUrl = isSubscription ? new UriBuilder(uri!) { Fragment = "" }.Uri.AbsoluteUri : null;
             var existing = sourceUrl is null ? null : Groups.FirstOrDefault(group => group.SourceUrl == sourceUrl);

@@ -8,9 +8,10 @@ internal static class SubscriptionRefresh
 
     public static async Task<Download[]> DownloadAsync(IReadOnlyList<ProfileGroup> sources,
         Func<string, CancellationToken, Task<IReadOnlyList<ImportedProfile>>>? download,
-        bool useDirectRoute, Func<HttpClient>? createDirectClient, CancellationToken cancellationToken)
+        bool useDirectRoute, Func<HttpClient>? createDirectClient, CancellationToken cancellationToken,
+        Func<HttpClient>? createClient = null)
     {
-        using var directClient = useDirectRoute ? createDirectClient?.Invoke() : null;
+        using var client = useDirectRoute ? createDirectClient?.Invoke() : createClient?.Invoke();
         using var concurrency = new SemaphoreSlim(4);
         return await Task.WhenAll(sources.Select(DownloadSourceAsync));
 
@@ -21,9 +22,9 @@ internal static class SubscriptionRefresh
             {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 deadline.CancelAfter(TimeSpan.FromSeconds(10));
-                if (useDirectRoute && directClient is null) throw new HttpRequestException();
+                if (useDirectRoute && client is null) throw new HttpRequestException();
                 var request = download is not null ? download(source.SourceUrl!, deadline.Token)
-                    : (directClient is null ? new ProfileImporter() : new ProfileImporter(directClient))
+                    : (client is null ? new ProfileImporter() : new ProfileImporter(client))
                         .ImportAsync(source.SourceUrl!, deadline.Token, source.Name);
                 var profiles = await request.WaitAsync(deadline.Token);
                 var replacement = profiles.DistinctBy(profile => profile.Content).Select(profile => profile with

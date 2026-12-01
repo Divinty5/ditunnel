@@ -46,7 +46,8 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<App.App>
             probe: new AndroidServerProbe(this),
             countryResolver: new AndroidServerCountryResolver(this),
             installedApplicationProvider: new AndroidInstalledApplicationProvider(this),
-            directSubscriptionClient: () => AndroidSubscriptionNetwork.CreateClient(this));
+            directSubscriptionClient: () => AndroidSubscriptionNetwork.CreateClient(this),
+            subscriptionClient: () => AndroidSubscriptionNetwork.CreateRoutedClient(this));
             var restoring = VpnQuickControls.Selected;
             // Quick controls can fall back to another group when this subscription has no servers.
             if (restoring is not null && !model.IsSelectedSubscriptionEmpty)

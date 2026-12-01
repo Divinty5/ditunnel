@@ -21,14 +21,15 @@ public static class DirectSubscriptionHttp
             }
         });
 
-    public static async ValueTask<Stream> ConnectAsync(IEnumerable<IPAddress> addresses, int port, Action<Socket> bind, CancellationToken token)
+    public static async ValueTask<Stream> ConnectAsync(IEnumerable<IPAddress> addresses, int port, Action<Socket> bind, CancellationToken token,
+        TimeSpan? connectTimeout = null)
     {
         SocketException? failure = null;
         foreach (var address in addresses)
         {
             token.ThrowIfCancellationRequested();
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
-            attempt.CancelAfter(TimeSpan.FromSeconds(2));
+            attempt.CancelAfter(connectTimeout ?? TimeSpan.FromSeconds(2));
             var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
             try
             {

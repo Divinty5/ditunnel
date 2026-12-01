@@ -49,7 +49,7 @@ public sealed partial class MainViewModel
         {
             var token = lifetimeCancellation.Token;
             var downloads = await SubscriptionRefresh.DownloadAsync(sources, download, useDirectRoute,
-                directBlocked ? null : directSubscriptionClient, token);
+                directBlocked ? null : directSubscriptionClient, token, subscriptionClient);
             token.ThrowIfCancellationRequested();
             // Background refresh must not replace the selected profile while a connection
             // or another profile operation is using it.

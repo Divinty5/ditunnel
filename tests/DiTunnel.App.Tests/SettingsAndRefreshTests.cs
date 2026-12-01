@@ -64,6 +64,50 @@ public sealed class SettingsAndRefreshTests
         _ => AppPlatform.Windows
     };
 
+    [Fact]
+    public async Task InitialImportUsesThePlatformSubscriptionClient()
+    {
+        var store = new Store();
+        using var handler = new SubscriptionHandler();
+        var vm = new MainViewModel(null, store, platform: AppPlatform.Android,
+            selectionSettings: new UserSettings(), persistSelection: () => { },
+            subscriptionClient: () => new HttpClient(handler, disposeHandler: false));
+        try
+        {
+            vm.ImportText = "https://example.com/new";
+            await vm.ImportCommand.ExecuteAsync(null);
+            Assert.Equal([new Uri("https://example.com/new")], handler.Requests);
+            Assert.Contains(store.Items, profile => profile.Name == "Fresh");
+        }
+        finally { await vm.ShutdownAsync(); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshChoosesTheRequestedRouteAndKeepsOldServersAfterFailure(bool direct)
+    {
+        var store = new Store();
+        using var routed = new SubscriptionHandler();
+        using var physical = new SubscriptionHandler();
+        var vm = new MainViewModel(null, store, platform: AppPlatform.Android,
+            selectionSettings: new UserSettings { RefreshSubscriptionsDirectly = direct }, persistSelection: () => { },
+            directSubscriptionClient: () => new HttpClient(physical, disposeHandler: false),
+            subscriptionClient: () => new HttpClient(routed, disposeHandler: false));
+        try
+        {
+            await vm.RefreshSubscriptionsOnStartupAsync();
+            var selected = direct ? physical : routed;
+            Assert.Single(selected.Requests);
+            Assert.Empty((direct ? routed : physical).Requests);
+            selected.Fail = true;
+            await vm.RefreshSelectedSubscriptionAsync();
+            Assert.Equal(2, selected.Requests.Count);
+            Assert.Contains(store.Items, profile => profile.Name == "Fresh");
+        }
+        finally { await vm.ShutdownAsync(); }
+    }
+
     private sealed class SubscriptionHandler : HttpMessageHandler
     {
         public List<Uri> Requests { get; } = [];

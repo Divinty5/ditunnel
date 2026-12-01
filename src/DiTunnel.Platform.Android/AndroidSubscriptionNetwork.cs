@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.InteropServices;
 using Android.Content;
 using Android.Net;
 using DiTunnel.Core.Profiles;
@@ -9,21 +8,24 @@ namespace DiTunnel.Platform.Android;
 
 public static class AndroidSubscriptionNetwork
 {
-    public static HttpClient CreateClient(Context context) => DirectSubscriptionHttp.Create(async (endpoint, token) =>
+    public static HttpClient CreateClient(Context context) => CreateClient(context, direct: true);
+    public static HttpClient CreateRoutedClient(Context context) => CreateClient(context, direct: false);
+
+    private static HttpClient CreateClient(Context context, bool direct) => DirectSubscriptionHttp.Create(async (endpoint, token) =>
     {
-        if (context.GetSystemService(Context.ConnectivityService) is not ConnectivityManager manager ||
-            AndroidXrayProbeRunner.FindPhysicalNetwork(manager) is not { } network)
+        if (context.GetSystemService(Context.ConnectivityService) is not ConnectivityManager manager)
             throw new SocketException((int)SocketError.NetworkUnreachable);
-        var addresses = IPAddress.TryParse(endpoint.Host, out var literal) ? [literal]
-            : (await Task.Run(() => network.GetAllByName(endpoint.Host), token).WaitAsync(token).ConfigureAwait(false) ?? [])
-                .Select(address => IPAddress.TryParse(address.HostAddress, out var ip) ? ip : null).OfType<IPAddress>().ToArray();
+        // Normal imports follow Android's current network, including an active VPN.
+        // Only the explicit direct-refresh setting bypasses it.
+        var network = direct ? AndroidXrayProbeRunner.FindPhysicalNetwork(manager) : manager.ActiveNetwork;
+        if (network is null)
+            throw new SocketException((int)SocketError.NetworkUnreachable);
+        var addresses = await AndroidPhysicalNetwork.ResolveAsync(network, endpoint.Host, token);
         return await DirectSubscriptionHttp.ConnectAsync(addresses, endpoint.Port, socket =>
         {
-            if (android_setsocknetwork(unchecked((ulong)network.NetworkHandle), socket.Handle.ToInt32()) != 0)
-                throw new SocketException(Marshal.GetLastPInvokeError());
-        }, token).ConfigureAwait(false);
+            if (!AndroidPhysicalNetwork.BindSocket(network.NetworkHandle, socket.Handle.ToInt64()))
+                throw new SocketException((int)SocketError.NetworkUnreachable);
+        }, token, connectTimeout: TimeSpan.FromSeconds(5)).ConfigureAwait(false);
     });
 
-    [DllImport("libandroid.so", ExactSpelling = true, SetLastError = true)]
-    private static extern int android_setsocknetwork(ulong network, int fd);
 }
