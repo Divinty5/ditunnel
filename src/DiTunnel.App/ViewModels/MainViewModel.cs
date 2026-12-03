@@ -81,18 +81,12 @@ public sealed partial class MainViewModel : ViewModelBase
     [ObservableProperty] private string importName = "";
     [ObservableProperty] private string importMessage = "";
     [ObservableProperty] private string notice = "Добавьте подписку или конфигурацию, чтобы выбрать сервер.";
-    public string StatusText => IsSubscriptionExhausted ? "Подписка исчерпана" : IsConnecting && ConnectionState == VpnConnectionState.Reconnecting
-        ? "Подключаем VPN…"
-        : ConnectionState switch
+    public string StatusText => IsSubscriptionExhausted ? "Подписка исчерпана" : ConnectionState switch
     {
-        VpnConnectionState.Connecting => "Подключаем VPN…",
-        VpnConnectionState.Reconnecting => "Восстанавливаем VPN…",
         VpnConnectionState.Connected when tunnelMonitor.Failures > 0 || TunnelUnconfirmed && tunnelMonitor.IsChecking => "Идёт проверка…",
         VpnConnectionState.Connected when TunnelUnconfirmed => "Идёт подключение…",
-        VpnConnectionState.Connected => "VPN подключён",
-        VpnConnectionState.Disconnecting => "Отключаем VPN…",
-        VpnConnectionState.Error => "Не удалось подключиться",
-        _ => IsConnecting ? "Подключаем VPN…" : "VPN отключён"
+        _ => IsConnecting && ConnectionState == VpnConnectionState.Disconnected
+            ? "Подключаем VPN…" : VpnStatusText.ForState(ConnectionState)
     };
     public string PowerText => IsCancellingConnection ? "Отменяем" : CanCancelConnection ? "Отменить" : ConnectionState == VpnConnectionState.Connected ? "Отключить" : "Подключить";
     public string CopyErrorText => "⧉";
@@ -234,7 +228,10 @@ public sealed partial class MainViewModel : ViewModelBase
         : new SolidColorBrush(Color.Parse(IsLightTheme ? "#665477" : "#B7ABC8"));
     [ObservableProperty] private bool mapLightsVisible;
     public ObservableCollection<MapLightViewModel> MapLights { get; } = CreateMapLights();
-    public Avalonia.Media.Imaging.Bitmap? SelectedFlag => DisplayProfile?.FlagImage;
+    internal string? DisplayCountryCode => DisplayProfile is { } displayed
+        ? displayed.CountryCode ?? probeHistory.Find(displayed.Profile)?.CountryCode
+            ?? catalog.FindVisible(displayed.Profile)?.CountryCode : null;
+    public Avalonia.Media.Imaging.Bitmap? SelectedFlag => CountryFlags.Get(DisplayCountryCode);
     public bool HasSelectedFlag => SelectedFlag is not null;
     public bool CanImport => storageAvailable && !IsBusy && !IsProbing && ConnectionState != VpnConnectionState.Disconnecting;
     public bool CanRefreshSubscriptions => storageAvailable && !refreshingSubscriptions && !IsBusy && !IsProbing;

@@ -5,11 +5,31 @@ namespace DiTunnel.App.ViewModels;
 
 public sealed partial class MainViewModel
 {
-    private void StartActiveLatencyChecks() =>
+    private void StartActiveLatencyChecks()
+    {
+        if (engine?.ManagesTunnelHealth == true) { tunnelMonitor.Stop(); return; }
         tunnelMonitor.Start(lifetimeCancellation.Token, () => IsBusy || IsConnecting || IsProbing, CheckActiveConnectionAsync);
+    }
+
+    internal async Task TryManagedFailoverAsync()
+    {
+        // Android owns the bounded retry cycle. Lowest may use one previously
+        // verified peer only after that cycle has finished, never in parallel.
+        if (engine?.ManagesTunnelHealth != true || engine.Status.State != VpnConnectionState.Error ||
+            !IsLowestMode || !tunnelMonitor.CanFailover || IsConnecting || IsBusy ||
+            lifetimeCancellation.IsCancellationRequested || (activeProfile ?? SelectedProfile) is not { } server) return;
+        var alternative = LowestProfileMonitor.SelectBest(Profiles, candidate =>
+            candidate.Profile.SourceId == server.Profile.SourceId && candidate.Profile.Content != server.Profile.Content &&
+            IsUsableProfile(candidate) && probeHistory.Get(candidate.Profile).Diagnostics?.ProfileConfirmed == true);
+        if (alternative is null) return;
+        tunnelMonitor.MarkFailoverAttempted();
+        SelectedProfile = alternative;
+        await ReconnectSelectedProfileSafelyAsync(alternative);
+    }
 
     internal async Task CheckActiveConnectionAsync(CancellationToken cancellationToken)
     {
+        if (engine?.ManagesTunnelHealth == true) return;
         var server = activeProfile ?? SelectedProfile;
         if (server is null || IsProbing || ConnectionState != VpnConnectionState.Connected ||
             !tunnelMonitor.TryBeginCheck()) return;
@@ -18,7 +38,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(StatusText));
         try
         {
-            var result = await tunnelMonitor.MeasureAsync(server.Profile, cancellationToken);
+            var result = ProbePolicy.WithProfileContext(await tunnelMonitor.MeasureAsync(server.Profile, cancellationToken), server.Profile);
             cancellationToken.ThrowIfCancellationRequested();
             if (ConnectionState != VpnConnectionState.Connected || engine?.Status.ConnectedAt != connectedAt ||
                 IsConnecting || IsProbing || (activeProfile ?? SelectedProfile) is not { } current

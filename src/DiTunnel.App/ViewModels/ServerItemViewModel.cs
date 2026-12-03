@@ -41,6 +41,12 @@ public sealed partial class ServerItemViewModel(ImportedProfile profile) : Obser
     [NotifyPropertyChangedFor(nameof(ProbeDisplayText))]
     private double? probeMilliseconds;
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ProbeDisplayText))]
+    private double? probeStartupMilliseconds;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ProbeDisplayText))]
+    private int probeAttempts = 1;
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ProbeBrush))]
     private bool probeTimedOut;
     [ObservableProperty]
@@ -73,7 +79,17 @@ public sealed partial class ServerItemViewModel(ImportedProfile profile) : Obser
     private double? DisplayedProbeMilliseconds => ActiveProbeResult is { } active ? active.Milliseconds : ProbeMilliseconds;
     public string ProbeStatusText => IsProbePending ? "Проверяем…" : ActiveProbeResult?.Message ?? ProbeText;
     public string ProbeDisplayText => IsProbePending || DisplayedProbeMilliseconds is not { } delay
-        ? ProbeStatusText : $"{delay:0} мс{ProbeMethod}";
+        ? ProbeStatusText : $"{delay:0} мс{ProbeMethod}{ProbeStartupText}{ProbeAttemptText}";
+    private string ProbeAttemptText => (ActiveProbeResult is { } active ? active.Diagnostics?.Check?.Attempt ?? 1 : ProbeAttempts) is > 1 and var attempts
+        ? string.Format(L.T(" · попыток {0}"), attempts) : "";
+    private string ProbeStartupText
+    {
+        get
+        {
+            var duration = ActiveProbeResult is { } active ? active.Diagnostics?.AwgHandshake?.Milliseconds : ProbeStartupMilliseconds;
+            return duration is >= 0 ? string.Format(L.T(" · handshake {0:0.0} с"), duration.Value / 1000) : "";
+        }
+    }
     private string ProbeMethod
     {
         get

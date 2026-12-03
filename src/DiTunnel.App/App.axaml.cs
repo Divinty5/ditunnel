@@ -12,6 +12,7 @@ public partial class App : Application
     public static Func<MainViewModel> CreateMainViewModel { get; set; } = () => new MainViewModel();
     public static IUpdateInstaller? UpdateInstaller { get; set; }
     public static Func<Task<string?>>? ReadClipboardTextAsync { get; set; }
+    public static Func<string?>? ReadPreviousExitReport { get; set; }
     public static Action<bool>? SetWindowsAutostart { get; set; }
     public static bool IsAutostartLaunch { get; set; }
     internal static bool ShouldStartMinimized => OperatingSystem.IsWindows() && IsAutostartLaunch

@@ -35,6 +35,8 @@ internal sealed class ProfileProbeHistory(ProfileCatalog catalog)
         {
             row.ProbeText = snapshot.Text;
             row.ProbeMilliseconds = snapshot.Milliseconds;
+            row.ProbeStartupMilliseconds = snapshot.Diagnostics?.AwgHandshake?.Milliseconds;
+            row.ProbeAttempts = snapshot.Diagnostics?.Check?.Attempt ?? 1;
             row.ProbeTimedOut = snapshot.TimedOut;
             row.IsProbeUnconfirmed = snapshot.Diagnostics is { Method: "TCP", ProfileConfirmed: false };
             row.CountryCode = snapshot.CountryCode;
@@ -63,6 +65,7 @@ internal sealed class ProfileProbeHistory(ProfileCatalog catalog)
 
     public ServerItemViewModel RecordProfileResult(ServerItemViewModel server, ServerProbeResult result)
     {
+        result = ProbePolicy.WithProfileContext(result, server.Profile);
         var timedOut = !result.IsDeferred && result.Milliseconds is null && result.Message != "Не проверен";
         var previous = Get(server.Profile);
         var key = Identity(server.Profile);
@@ -82,6 +85,8 @@ internal sealed class ProfileProbeHistory(ProfileCatalog catalog)
         var visible = rows.FirstOrDefault() ?? server;
         visible.ProbeText = result.Message;
         visible.ProbeMilliseconds = result.Milliseconds;
+        visible.ProbeStartupMilliseconds = result.Diagnostics?.AwgHandshake?.Milliseconds;
+        visible.ProbeAttempts = result.Diagnostics?.Check?.Attempt ?? 1;
         visible.ProbeTimedOut = timedOut;
         visible.IsProbeUnconfirmed = result.Diagnostics is { Method: "TCP", ProfileConfirmed: false };
         visible.IsProbePending = false;
@@ -92,6 +97,7 @@ internal sealed class ProfileProbeHistory(ProfileCatalog catalog)
 
     public bool RecordConnectionResult(ImportedProfile profile, ServerProbeResult result, bool connectionAttempt)
     {
+        result = ProbePolicy.WithProfileContext(result, profile);
         if (!catalog.Library.Profiles.Any(candidate => SameProfile(candidate, profile))) return false;
 
         var previous = Get(profile);

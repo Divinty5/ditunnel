@@ -240,6 +240,12 @@ public sealed partial class MainViewModel
                     ?? (sourceUrl is null ? "Ручной профиль" : "Подписка") + $" {Groups.Count + 1}"
                 : ImportName.Trim();
             var imported = await importer.ImportAsync(input, subscriptionName: sourceName);
+            if (sourceUrl is null)
+            {
+                var name = string.IsNullOrWhiteSpace(ImportName) && imported.Count == 1
+                    ? ManualProfileNames.ForProfile(imported[0]) : sourceName;
+                sourceName = ManualProfileNames.Unique(name, Groups.Select(group => group.Name));
+            }
             if (!storageAvailable) { ImportMessage = "Хранилище недоступно. Сохранённый файл защищён от перезаписи."; return; }
             var added = catalog.AddImportedProfiles(new(sourceId, sourceName, sourceUrl), imported);
             RebuildGroups(ConnectionState == VpnConnectionState.Connected ? SelectedGroup?.Id : sourceId);
@@ -249,6 +255,8 @@ public sealed partial class MainViewModel
             ImportText = ""; ImportName = ""; IsImportOpen = false;
         }
         catch (FormatException e) { ImportMessage = e.Message; }
+        catch (HttpRequestException error) when (ProbePolicy.Classify(error) == "Tls")
+        { ImportMessage = "Не удалось импортировать: сертификат подписки не прошёл проверку. Проверьте срок действия сертификата и адрес сервера."; }
         catch (HttpRequestException) { ImportMessage = "Не удалось импортировать. Проверьте адрес и доступность подписки."; }
         catch (OperationCanceledException) { ImportMessage = "Не удалось импортировать: сервер не ответил вовремя."; }
         catch { ImportMessage = "Не удалось импортировать или сохранить профили. Существующие профили сохранены."; }

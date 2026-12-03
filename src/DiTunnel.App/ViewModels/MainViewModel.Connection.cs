@@ -75,6 +75,10 @@ public sealed partial class MainViewModel
 
     internal void ApplyEngineStatus(VpnStatus status, ImportedProfile? running)
     {
+        if (running is not null)
+            running = catalog.Library.Profiles.FirstOrDefault(profile => SameProfile(profile, running)) ?? running;
+        if (status.Probe is { } probe && running is not null)
+            status = status with { Probe = ProbePolicy.WithProfileContext(probe, running) };
         var profileChanged = running is not null && (activeProfile is null || !SameProfile(activeProfile.Profile, running));
         var previousStatus = lastEngineStatus;
         var statusChanged = previousStatus != status || profileChanged;
@@ -105,6 +109,8 @@ public sealed partial class MainViewModel
             }
             if (status.Probe is { } check && statusChanged)
             {
+                if (engine?.ManagesTunnelHealth == true && check.Diagnostics?.ProfileConfirmed == true)
+                    tunnelMonitor.ResetRecovery();
                 tunnelMonitor.SetConfirmed(check.Diagnostics?.ProfileConfirmed == true);
                 tunnelMonitor.Delay = check.Milliseconds;
                 if (server is not null) RememberConnectionProbe(server.Profile, check, connectionAttempt: true);
@@ -146,6 +152,7 @@ public sealed partial class MainViewModel
         NotifyConnectionDelay();
         if (statusChanged && status.Message is not null) SetEngineOperationNotice(status);
         RefreshSubscriptionPresentation();
+        if (status.State == VpnConnectionState.Error) _ = TryManagedFailoverAsync();
     }
 
     private void SetEngineOperationNotice(VpnStatus status)
@@ -159,7 +166,11 @@ public sealed partial class MainViewModel
     private void SetConnectionExceptionNotice(Exception error)
     {
         if (error is ProbeFailureException { Diagnostics: { } diagnostics })
+        {
+            if ((connectingProfile?.Profile ?? engine?.ActiveProfile ?? activeProfile?.Profile) is { } profile)
+                diagnostics = diagnostics with { ProfileName = profile.DisplayName, SubscriptionName = profile.SourceName };
             SetOperationNotice(error.Message, diagnostics);
+        }
         else if (noticeDiagnostics is null || Notice != error.Message.Split('\n', 2)[0])
             SetOperationNotice(error.Message);
     }
@@ -263,6 +274,7 @@ public sealed partial class MainViewModel
             IsConnecting = false;
             cancellation.Dispose();
             if (ReferenceEquals(connectionCancellation, cancellation)) connectionCancellation = null;
+            _ = TryManagedFailoverAsync();
         }
     }
 
@@ -322,6 +334,7 @@ public sealed partial class MainViewModel
             IsConnecting = false;
             connectionCancellation.Dispose();
             connectionCancellation = null;
+            _ = TryManagedFailoverAsync();
         }
     }
 

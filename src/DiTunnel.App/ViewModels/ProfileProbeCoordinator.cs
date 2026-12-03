@@ -10,6 +10,16 @@ internal sealed class ProfileProbeCoordinator(IServerProbe? probe, ReleaseTarget
     public async Task<ServerProbeResult[]> RunAsync(ImportedProfile[] profiles, ServerProbeMode mode,
         Action<int, ServerProbeResult> applyResult, CancellationToken cancellationToken)
     {
+        // Capture context from the actual request, never from the currently selected row.
+        var requested = profiles.ToArray();
+        var results = await RunCoreAsync(requested, mode,
+            (index, result) => applyResult(index, ProbePolicy.WithProfileContext(result, requested[index])), cancellationToken);
+        return results.Select((result, index) => ProbePolicy.WithProfileContext(result, requested[index])).ToArray();
+    }
+
+    private async Task<ServerProbeResult[]> RunCoreAsync(ImportedProfile[] profiles, ServerProbeMode mode,
+        Action<int, ServerProbeResult> applyResult, CancellationToken cancellationToken)
+    {
         if (probe is IProgressiveServerProbe progressive)
             return await RunProgressiveAsync(progressive, profiles, mode, applyResult, cancellationToken);
         if (probe is IServerBatchProbe batch)

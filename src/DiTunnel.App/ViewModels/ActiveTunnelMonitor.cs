@@ -16,6 +16,7 @@ internal sealed class ActiveTunnelMonitor(IServerProbe? probe)
     public int Failures { get; private set; }
     private bool RecoveryAttempted { get; set; }
     public bool CanSwitchForLowest => Failures == 0 && !RecoveryAttempted;
+    public bool CanFailover => !failoverAttempted;
 
     internal enum RecoveryAction { None, Restart, Failover }
 

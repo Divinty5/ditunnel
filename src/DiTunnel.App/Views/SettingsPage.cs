@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Input.Platform;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using DiTunnel.App.ViewModels;
@@ -290,6 +291,22 @@ internal static class SettingsPage
                 try { UserSettings.Current.Save(); status.Text = L.T("Правила будут применены при следующем подключении VPN."); } catch { status.Text = L.T("Не удалось сохранить настройки."); }
             };
             var serviceActions = new WrapPanel { IsVisible = !OperatingSystem.IsAndroid() };
+            if (App.ReadPreviousExitReport is { } readExitReport)
+            {
+                BeginSection("Диагностика");
+                panel.Children.Add(AsyncButton("Скопировать отчёт о завершении", async () =>
+                {
+                    try
+                    {
+                        if (readExitReport() is not { } report) { status.Text = L.T("Сведения о предыдущем завершении недоступны."); return; }
+                        var clipboard = TopLevel.GetTopLevel(owner)?.Clipboard;
+                        if (clipboard is null) { status.Text = L.T("Не удалось скопировать отчёт."); return; }
+                        await clipboard.SetTextAsync(L.T(report));
+                        status.Text = L.T("Отчёт о завершении скопирован.");
+                    }
+                    catch { status.Text = L.T("Не удалось скопировать отчёт."); }
+                }));
+            }
             var export = Button("Выгрузить журналы…", async () =>
             {
                 try

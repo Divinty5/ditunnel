@@ -25,7 +25,16 @@ internal sealed class ProfileCatalog(IProfileStore store)
 
     public static bool SameProfile(ImportedProfile first, ImportedProfile second) => Identity(first) == Identity(second);
 
-    public void Load() => Library = store.LoadLibrary();
+    public void Load()
+    {
+        var original = store.LoadLibrary();
+        Library = ManualProfileNames.Migrate(original);
+        if (!ReferenceEquals(Library, original))
+        {
+            try { store.SaveLibrary(Library); }
+            catch { Library = original; } // A naming migration must not make the existing library unavailable.
+        }
+    }
 
     public void Save(ProfileLibrary library)
     {
