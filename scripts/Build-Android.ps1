@@ -44,6 +44,7 @@ $suffix = if ($Configuration -eq 'Debug') { '-debug' } else { '' }
 $destinationApk = Join-Path $releaseRoot "Di-Tunnel-$version-$architecture$suffix.apk"
 $publishSigning = @()
 $apkChecks = @{}
+& (Join-Path $PSScriptRoot 'Install-CountryGeoIp.ps1')
 if ($Configuration -eq 'Release') {
     if (-not $SigningConfig) { $SigningConfig = Join-Path $AndroidRoot 'signing/signing.local.json' }
     $signingFile = Get-Item -LiteralPath $SigningConfig
@@ -73,7 +74,8 @@ $env:ANDROID_USER_HOME = Join-Path $AndroidRoot 'android-user'
 $env:DOTNET_CLI_HOME = Join-Path $AndroidRoot 'dotnet-home'
 $env:NUGET_PACKAGES = Join-Path $AndroidRoot 'nuget-packages'
 $env:DITUNNEL_BUILD_ROOT = $buildRoot
-$env:DITUNNEL_LIBXRAY_AAR = Join-Path $AndroidRoot 'libxray\v26.7.28\libxray-android\libXray.aar'
+$androidRuntime = Get-Content -LiteralPath (Join-Path $repositoryRoot 'eng/android-runtime.json') -Raw | ConvertFrom-Json
+$env:DITUNNEL_LIBXRAY_AAR = Join-Path $AndroidRoot "libxray/$($androidRuntime.libXray.version)/$($androidRuntime.libXray.aar)"
 $env:DITUNNEL_ANDROID_AWG_ROOT = Join-Path $AndroidRoot 'amneziawg\native'
 $env:TEMP = Join-Path $AndroidRoot 'temp'
 $env:TMP = $env:TEMP

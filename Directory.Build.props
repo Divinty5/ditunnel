@@ -8,7 +8,7 @@
     <Product>Di-Tunnel</Product>
     <Version>0.7.1</Version>
     <WindowsVersion>0.7.1</WindowsVersion>
-    <AndroidVersion>0.7.2</AndroidVersion>
+    <AndroidVersion>0.7.3</AndroidVersion>
     <AndroidMinimumApiLevel>27</AndroidMinimumApiLevel>
     <LinuxVersion>0.7.1</LinuxVersion>
     <Company>Di Vinty Interactive</Company>

@@ -1,0 +1,12 @@
+Country GeoIP data
+
+Source: Loyalsoldier/v2ray-rules-dat, release 202612012205.
+https://github.com/Loyalsoldier/v2ray-rules-dat/releases/tag/202612012205
+Data provenance and source licensing:
+https://github.com/Loyalsoldier/v2ray-rules-dat#geoipdat
+https://github.com/Loyalsoldier/geoip
+
+The provider generates country data using MaxMind GeoLite2 and additional
+country-specific sources documented at the links above. The provider repository
+is licensed under GPL-3.0; its license is included as country-geoip-GPL-3.0.txt.
+The pinned data checksum is recorded in eng/country-geoip-version.json.

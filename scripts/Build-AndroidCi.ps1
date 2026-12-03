@@ -27,6 +27,7 @@ if (-not (Test-Path -LiteralPath $aar -PathType Leaf)) {
 }
 
 & (Join-Path $PSScriptRoot 'Install-Xray.ps1') -ManifestPath (Join-Path $root 'eng/xray-android-geodata-version.json')
+& (Join-Path $PSScriptRoot 'Install-CountryGeoIp.ps1')
 & (Join-Path $PSScriptRoot 'Build-AmneziaWG.ps1')
 & (Join-Path $PSScriptRoot 'Build-AndroidAwgBridge.ps1') -EnvironmentRoot $runtimeDirectory
 

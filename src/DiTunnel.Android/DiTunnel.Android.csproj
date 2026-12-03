@@ -8,11 +8,12 @@
     <ApplicationTitle>Di-Tunnel</ApplicationTitle>
     <Version>$(AndroidVersion)</Version>
     <ApplicationDisplayVersion>$(AndroidVersion)</ApplicationDisplayVersion>
-    <ApplicationVersion>70002</ApplicationVersion>
+    <ApplicationVersion>70003</ApplicationVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <AndroidStripNativeLibraries>true</AndroidStripNativeLibraries>
     <AndroidStoreUncompressedFileExtensions>.so</AndroidStoreUncompressedFileExtensions>
+    <CountryGeoIpPath>$(MSBuildThisFileDirectory)..\..\.tools\country-geoip\202612012205\geoip.dat</CountryGeoIpPath>
   </PropertyGroup>
 
   <ItemGroup>
@@ -22,7 +23,9 @@
 
   <ItemGroup>
     <AndroidEnvironment Include="mono-environment.txt" />
-    <AndroidAsset Include="..\..\.tools\xray\26.3.27\windows-x64\geoip.dat" Link="geoip.dat" />
+    <AndroidAsset Include="$(CountryGeoIpPath)" Link="geoip.dat" />
+    <AndroidAsset Include="..\..\third-party\country-geoip-notices.txt" Link="licenses/country-geoip-notices.txt" />
+    <AndroidAsset Include="..\..\third-party\licenses\country-geoip-GPL-3.0.txt" Link="licenses/country-geoip-GPL-3.0.txt" />
     <AndroidAsset Include="..\..\.tools\xray\26.3.27\windows-x64\geosite.dat" Link="geosite.dat" />
   </ItemGroup>
 

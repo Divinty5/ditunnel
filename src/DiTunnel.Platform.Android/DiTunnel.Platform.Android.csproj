@@ -4,7 +4,7 @@
     <TargetFramework>net10.0-android36.0</TargetFramework>
     <SupportedOSPlatformVersion>$(AndroidMinimumApiLevel).0</SupportedOSPlatformVersion>
     <LibXrayAarPath Condition="'$(LibXrayAarPath)' == '' and '$(DITUNNEL_LIBXRAY_AAR)' != ''">$(DITUNNEL_LIBXRAY_AAR)</LibXrayAarPath>
-    <LibXrayAarSha256>4708A361A74F7E955635DBE3661CEFB459BDC867423C3B1826A2C5A6EA4AC77D</LibXrayAarSha256>
+    <LibXrayAarSha256>4DDB0608FFEE6E642AB9CDA056C37DF0B420A6B1E2BE7292DE33A1A3F3CA7A9A</LibXrayAarSha256>
   </PropertyGroup>
 
   <ItemGroup Condition="Exists('$(LibXrayAarPath)')">
@@ -29,12 +29,12 @@
     <Error Condition="!Exists('$(DITUNNEL_ANDROID_AWG_ROOT)\arm64-v8a\libditunnel-awg.so')" Text="Соберите Android SOCKS-мост AmneziaWG из runtime/amneziawg и задайте DITUNNEL_ANDROID_AWG_ROOT. Нативные библиотеки хранятся вне Git." />
     <Error
         Condition="!Exists('$(LibXrayAarPath)')"
-        Text="libXray.aar v26.7.28 не найден. Задайте LibXrayAarPath или DITUNNEL_LIBXRAY_AAR; ожидаемый SHA-256 указан в eng/android-runtime.json." />
+        Text="libXray.aar v26.11.9 не найден. Задайте LibXrayAarPath или DITUNNEL_LIBXRAY_AAR; ожидаемый SHA-256 указан в eng/android-runtime.json." />
     <GetFileHash Files="$(LibXrayAarPath)" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="ActualLibXrayAarSha256" />
     </GetFileHash>
     <Error Condition="'$(ActualLibXrayAarSha256)' != '$(LibXrayAarSha256)'"
-        Text="SHA-256 файла libXray.aar не соответствует закреплённой версии v26.7.28." />
+        Text="SHA-256 файла libXray.aar не соответствует закреплённой версии v26.11.9." />
   </Target>
 
 </Project>
