@@ -41,6 +41,8 @@ Di-Tunnel — VPN-клиент с открытым исходным кодом �
 
 ## Документация
 
+[Подготовленная Android-версия 0.7.3](docs/release-0.7.3-android.md) · [Перенос исправлений на Windows и Linux](docs/desktop-0.7.3-porting.md).
+
 [Руководство пользователя](docs/user-guide.md) · [Установка Ubuntu](docs/linux-installation.md) · [Архитектура](docs/architecture.md) · [Сборка и публикация](docs/build-and-release.md) · [Каталог документации](docs/README.md).
 
 [История изменений](CHANGELOG.md) · [Политика безопасности](SECURITY.md) · [Лицензия MIT](LICENSE).

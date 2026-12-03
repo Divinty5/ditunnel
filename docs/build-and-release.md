@@ -20,10 +20,13 @@
 
 Для сборки в PowerShell нужен подготовленный каталог `$androidRoot` с `dotnet/dotnet.exe` и workload `android`, SDK API 36 и build-tools 36.0.0 в `android-sdk`, нативным мостом AWG в `amneziawg/native` и архивом `libxray/<версия>/libxray-android/libXray.aar`. Версии нативных компонентов заданы в `eng/android-runtime.json`. Также нужны JDK и `python` версии 3.8 или новее в `PATH`. Пакет рассчитан на `android-arm64`, минимум API 27. Окружение можно разместить в игнорируемой папке `.tools/android-build-local`.
 
-Из корня репозитория укажите путь к JDK в `$javaSdkDirectory` и выполните команды. Первая подготавливает `geoip.dat` и `geosite.dat` из архива Xray, закреплённого для Android.
+Для Android 0.7.3 закреплён libXray v26.11.9: архив проверяется по manifest, распакованный AAR — по SHA-256 в проекте Android. Путь штатной локальной сборки читается из manifest. Сохраняйте отдельную установку старого runtime при воспроизведении прежних APK. Обновление Android не меняет закреплённые настольные ядра; порядок переноса описан отдельно в [плане Windows/Linux](desktop-0.7.3-porting.md).
+
+Из корня репозитория укажите путь к JDK в `$javaSdkDirectory` и выполните команды. Архив Xray подготавливает GeoSite, а полная база стран GeoIP закреплена независимо в `eng/country-geoip-version.json`: свежие архивы Xray могут содержать только часть стран. Скрипты Android проверяют SHA-256 базы и сохраняют её в игнорируемом `.tools/country-geoip/<версия>`.
 
 ```powershell
 ./scripts/Install-Xray.ps1 -ManifestPath ./eng/xray-android-geodata-version.json
+./scripts/Install-CountryGeoIp.ps1
 ./scripts/Build-Android.ps1 -AndroidRoot $androidRoot -JavaSdkDirectory $javaSdkDirectory
 ```
 

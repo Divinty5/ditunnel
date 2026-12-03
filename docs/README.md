@@ -1,6 +1,6 @@
 # Документация Di-Tunnel
 
-[Заметки к Android 0.7.2](release-0.7.2-android.md) описывают исправления выбора сети, сокетов Xray, точных проверок и загрузки подписок.
+[Заметки к Android 0.7.3](release-0.7.3-android.md) описывают исправления Hysteria 2, проверки AWG, восстановление и диагностику. [Перенос на Windows и Linux](desktop-0.7.3-porting.md) отделяет уже общий код от платформенных изменений.
 
 [Заметки к 0.7.1](release-0.7.1.md) содержат сведения о пакетах Windows, Android и Ubuntu, результаты и сценарии проверки. [Последний общий выпуск](https://github.com/Divinty5/ditunnel/releases/latest).
 
