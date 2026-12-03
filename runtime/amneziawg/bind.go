@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 
 	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
 )
@@ -12,16 +13,20 @@ import (
 // The encrypted transport is bound to the physical source address supplied by the
 // platform host. The in-memory TUN never creates an OS adapter or route.
 type udpBind struct {
-	mu             sync.Mutex
-	socket         *net.UDPConn
-	source         string
-	dryRun         bool
-	dryClosed      chan struct{}
-	interfaceIndex uint32
-	mark           uint32
-	protect        func(uintptr) bool
-	ipv6           bool
-	openSocket     func() (*net.UDPConn, error)
+	mu              sync.Mutex
+	socket          *net.UDPConn
+	source          string
+	dryRun          bool
+	dryClosed       chan struct{}
+	interfaceIndex  uint32
+	mark            uint32
+	protect         func(uintptr) bool
+	ipv6            bool
+	openSocket      func() (*net.UDPConn, error)
+	sentPackets     atomic.Int64
+	receivedPackets atomic.Int64
+	sendErrors      atomic.Int64
+	socketRenewals  atomic.Int64
 }
 type udpEndpoint struct{ address netip.AddrPort }
 
@@ -102,6 +107,7 @@ func (b *udpBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 		}
 		sizes[0] = n
 		eps[0] = &udpEndpoint{address}
+		b.receivedPackets.Add(1)
 		return 1, nil
 	}
 	return []conn.ReceiveFunc{receive}, uint16(socket.LocalAddr().(*net.UDPAddr).Port), nil
@@ -149,8 +155,10 @@ func (b *udpBind) Send(packets [][]byte, ep conn.Endpoint) error {
 	}
 	for _, packet := range packets {
 		if _, err := socket.WriteToUDPAddrPort(packet, destination.address); err != nil {
+			b.sendErrors.Add(1)
 			return err
 		}
+		b.sentPackets.Add(1)
 	}
 	return nil
 }
