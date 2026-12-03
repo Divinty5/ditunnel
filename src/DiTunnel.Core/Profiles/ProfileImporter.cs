@@ -38,8 +38,13 @@ public static class ProfileParser
             || !Uri.TryCreate(profile.Content, UriKind.Absolute, out var uri) || uri.Scheme is not ("hy2" or "hysteria2"))
             return profile.Name;
         var port = (uri.IsDefaultPort ? 443 : uri.Port).ToString(CultureInfo.InvariantCulture);
-        var titleLength = prefix.Length + port.Length;
-        if (!profile.Name.AsSpan(prefix.Length).StartsWith(port, StringComparison.Ordinal)
+        var remainder = profile.Name.AsSpan(prefix.Length);
+        // Generated panel titles may include an ISO country token before the port.
+        // Preserve that token and require the port to match the actual endpoint.
+        var portOffset = prefix.Length + (remainder.Length >= 3 && char.IsAsciiLetter(remainder[0])
+            && char.IsAsciiLetter(remainder[1]) && remainder[2] == '-' ? 3 : 0);
+        var titleLength = portOffset + port.Length;
+        if (!profile.Name.AsSpan(portOffset).StartsWith(port, StringComparison.Ordinal)
             || profile.Name.Length <= titleLength || profile.Name[titleLength] is not ('-' or ' ' or '|' or '｜' or '·'))
             return profile.Name;
 

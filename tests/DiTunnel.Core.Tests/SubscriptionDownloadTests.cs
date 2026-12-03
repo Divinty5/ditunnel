@@ -35,6 +35,42 @@ public sealed class SubscriptionDownloadTests
         }
     }
 
+    [Fact]
+    public async Task ImportsBase64SubscriptionContainingOneNativeAwg31Link()
+    {
+        // Synthetic keys and endpoint; same envelope and field types as an AWG-only 3x-ui response.
+        var link = NativeAwgLink("""
+            DNS = 8.8.8.8, 8.8.4.4
+            MTU = 1399
+            Jc = 3
+            Jmin = 69
+            Jmax = 305
+            S1 = 105
+            S2 = 139
+            S4 = 21
+            H2 = 812246115
+            H3 = 1175195581
+            H4 = 1690323176
+            I1 = <r 55>
+            HeaderProtectionKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            ContentPaddingAddition = 20-43
+            RekeyAfterTime = 110-138
+            RekeyTimeout = 6-9
+            RejectAfterTime = 186-218
+            KeepaliveTimeout = 11-17
+            MaxHandshakeAttempts = 22-35
+            RandomTrailers = on
+            DisableCookies = on
+
+            # ExampleClient
+            """);
+        var body = Convert.ToBase64String(Encoding.UTF8.GetBytes(link));
+        using var client = new HttpClient(new Responses(_ => new(HttpStatusCode.OK) { Content = new StringContent(body) }));
+        var profile = Assert.Single(await new ProfileImporter(client).ImportAsync("https://example.test/awg-subscription"));
+        Assert.Equal("ExampleClient", profile.Name);
+        Assert.Equal("AmneziaWG 3.1", profile.ProtocolName);
+    }
+
     private sealed class SlowRedirects : HttpMessageHandler
     {
         public List<CancellationToken> Tokens { get; } = [];
@@ -177,6 +213,28 @@ public sealed class SubscriptionDownloadTests
         Assert.Equal(expected, profile.Name);
         Assert.Equal(link, profile.Content);
         Assert.Equal(expected, (profile with { Name = original, SourceUrl = subscriptionUrl, SourceName = subscriptionName }).DisplayName);
+    }
+
+    [Theory]
+    [InlineData("HY2-Salamander-ES-8443-OfficeClient", "HY2-Salamander-ES-8443")]
+    [InlineData("HY2-Salamander-se-8443 | Office Client", "HY2-Salamander-se-8443")]
+    [InlineData("HY2-Salamander-8443-OfficeClient", "HY2-Salamander-8443")]
+    [InlineData("HY2-Salamander-ES-443-OfficeClient", "HY2-Salamander-ES-443-OfficeClient")]
+    [InlineData("HY2-Salamander-ES-84430-OfficeClient", "HY2-Salamander-ES-84430-OfficeClient")]
+    [InlineData("My custom ES-8443-OfficeClient", "My custom ES-8443-OfficeClient")]
+    public async Task CountryTokenIsPreservedWhileGeneratedClientSuffixIsRemoved(string name, string expected)
+    {
+        var link = "hy2://synthetic@example.test:8443?obfs=salamander&obfs-password=synthetic#" + Uri.EscapeDataString(name);
+        using var client = new HttpClient(new Responses(_ => new(HttpStatusCode.OK) { Content = new StringContent(link) }));
+        var importer = new ProfileImporter(client);
+        var first = Assert.Single(await importer.ImportAsync("https://example.test/sub", subscriptionName: "Example subscription"));
+        var refreshed = Assert.Single(await importer.ImportAsync("https://example.test/sub", subscriptionName: "Example subscription"));
+        Assert.Equal(expected, first.Name);
+        Assert.Equal(first.Name, refreshed.Name);
+        Assert.Equal(link, first.Content);
+        var stored = first with { Name = name, SourceUrl = "https://example.test/sub", SourceName = "Example subscription" };
+        Assert.Equal(expected, stored.DisplayName);
+        Assert.Equal(name, (stored with { SourceUrl = null }).DisplayName);
     }
 
     [Fact]
