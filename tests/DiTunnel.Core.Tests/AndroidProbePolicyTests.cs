@@ -52,7 +52,7 @@ public sealed class AndroidProbePolicyTests
     {
         var result = AndroidProbePolicy.ServiceFailure(new AndroidProbeException("Служба проверки", "ServiceStopped"), 32);
         Assert.True(result.IsDeferred);
-        Assert.Equal("Служба проверки · Связь со службой потеряна", result.Message);
+        Assert.Equal("Сбой проверки", result.Message);
         Assert.Contains("Метод: HTTPS\nЭтап: Служба проверки\nДлительность: 32 мс\nТип ошибки: ServiceStopped",
             result.Diagnostics!.ToDisplayString());
     }
@@ -171,8 +171,21 @@ public sealed class AndroidProbePolicyTests
     {
         public int Calls { get; private set; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => ++Calls <= 2 ? Task.FromException<HttpResponseMessage>(new TimeoutException())
+            => request.RequestUri?.Scheme == "http" ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent))
+                : ++Calls <= 2 ? Task.FromException<HttpResponseMessage>(new TimeoutException())
                 : Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+    }
+
+    [Fact]
+    public async Task ActiveHttpsDeadlineStopsAnUnresponsiveRequest()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var result = await AndroidProbePolicy.CheckHttpsAsync((_, token) => Task.Delay(Timeout.InfiniteTimeSpan, token),
+            deadline.Token, ProbePolicy.ActiveHttpsAttemptBudget);
+        Assert.False(result.Diagnostics!.ProfileConfirmed);
+        Assert.Equal("HTTPS · Тайм-аут", result.Message);
+        Assert.All(result.Diagnostics.Attempts.Split('\n'), attempt => Assert.Contains("Timeout", attempt));
+        Assert.InRange(result.Diagnostics.DurationMilliseconds, 4900, 9000);
     }
 
     [Fact]

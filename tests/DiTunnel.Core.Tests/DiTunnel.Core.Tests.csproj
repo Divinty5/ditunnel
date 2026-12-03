@@ -6,6 +6,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\src\DiTunnel.Platform.Android\BoundedProbeWorkers.cs" Link="BoundedProbeWorkers.cs" />
+    <Compile Include="..\..\src\DiTunnel.Platform.Android\LibXrayInvocation.cs" Link="LibXrayInvocation.cs" />
+    <Compile Include="..\..\src\DiTunnel.Platform.Android\AndroidProbeConcurrency.cs" Link="AndroidProbeConcurrency.cs" />
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
@@ -25,6 +28,10 @@
     <Compile Include="../../src/DiTunnel.Platform.Android/PhysicalNetworkSelection.cs" Link="Platform/PhysicalNetworkSelection.cs" />
     <Compile Include="../../src/DiTunnel.Platform.Android/AndroidProbeFailureIsolation.cs" Link="Platform/AndroidProbeFailureIsolation.cs" />
     <Compile Include="../../src/DiTunnel.Platform.Android/AndroidProbePolicy.cs" Link="Platform/AndroidProbePolicy.cs" />
+    <Compile Include="../../src/DiTunnel.Platform.Android/AndroidConnectionAttempts.cs" Link="Platform/AndroidConnectionAttempts.cs" />
+    <Compile Include="../../src/DiTunnel.Platform.Android/AndroidAwgHandshakeRecovery.cs" Link="Platform/AndroidAwgHandshakeRecovery.cs" />
+    <Compile Include="../../src/DiTunnel.Platform.Android/AndroidAwgProbeRetry.cs" Link="Platform/AndroidAwgProbeRetry.cs" />
+    <Compile Include="../../src/DiTunnel.Platform.Android/AndroidSocketBindingTracker.cs" Link="Platform/AndroidSocketBindingTracker.cs" />
     <Compile Include="../../src/DiTunnel.Platform.Android/AndroidVpnStatePolicy.cs" Link="Platform/AndroidVpnStatePolicy.cs" />
     <AssemblyMetadata Include="AndroidVersion" Value="$(AndroidVersion)" />
   </ItemGroup>

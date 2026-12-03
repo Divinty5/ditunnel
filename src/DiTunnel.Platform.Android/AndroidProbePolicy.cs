@@ -28,11 +28,11 @@ internal static class AndroidProbePolicy
             ProbePolicy.Classify(error) == "Timeout" ? "Timeout" : "Runtime"),
             "Служба проверки", "HTTPS", milliseconds) with { IsDeferred = true };
     internal static ServerProbeResult ActiveTunnelResult(ServerProbeResult result) =>
-        result.Diagnostics?.ErrorType is "Internal" or "Runtime" ? result with { IsDeferred = true } : result;
+        result.Diagnostics?.ErrorType is "Internal" or "Runtime" or "RuntimeApi" ? result with { IsDeferred = true } : result;
     internal static ServerProbeResult StartupFailure(Exception error, string stage, double milliseconds)
     {
         var result = Failure(error, stage, "Запуск VPN", milliseconds);
-        return result.Diagnostics?.ErrorType is "Internal" or "Runtime" or "ServiceStopped"
+        return result.Diagnostics?.ErrorType is "Internal" or "Runtime" or "RuntimeApi" or "RuntimeAssets" or "ServiceStopped"
             ? result with { IsDeferred = true } : result;
     }
     internal static string Classify(Exception error) => ProbePolicy.Classify(error);
@@ -40,7 +40,7 @@ internal static class AndroidProbePolicy
     internal static string TunnelMessage(ServerProbeResult result) => ProbePolicy.TunnelMessage(result);
     internal static Task<ServerProbeResult> CheckHttpsAsync(Func<Uri, CancellationToken, Task> request, CancellationToken token, TimeSpan? attemptBudget = null) => ProbePolicy.CheckHttpsAsync(request, token, attemptBudget);
     internal static Task<ServerProbeResult> CheckHttpClientAsync(HttpClient http, CancellationToken token) =>
-        RetryTimeoutAsync(() => ProbePolicy.CheckHttpClientAsync(http, token, attemptBudget: TimeSpan.FromSeconds(5)));
+        RetryTimeoutAsync(() => ProbePolicy.CheckProfileHttpClientAsync(http, token, attemptBudget: ProbePolicy.ActiveHttpsAttemptBudget));
 
     internal static async Task<ServerProbeResult> RetryTimeoutAsync(Func<Task<ServerProbeResult>> check)
     {

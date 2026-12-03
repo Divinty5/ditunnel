@@ -17,9 +17,39 @@ public class ProbeFailureException(string stage, string errorType, string? messa
 // Common result vocabulary and control targets; platform-specific routing stays in each backend.
 public static class ProbePolicy
 {
+    public static ServerProbeResult WithAwgHandshake(ServerProbeResult result, ProbeHandshakeDiagnostics? handshake) =>
+        handshake is null || result.Diagnostics is not { } diagnostics ? result
+            : result with { Diagnostics = diagnostics with { AwgHandshake = handshake } };
+    public static ServerProbeResult WithConnectionAttempt(ServerProbeResult result, int attempt, int limit) =>
+        result.Diagnostics is not { } diagnostics ? result : result with
+        {
+            Diagnostics = diagnostics with { Connection = new(attempt, limit) }
+        };
+
+    public static ServerProbeResult WithProfileContext(ServerProbeResult result, DiTunnel.Core.Profiles.ImportedProfile profile) =>
+        result.Diagnostics is not { } diagnostics ? result : result with
+        {
+            Diagnostics = diagnostics with { ProfileName = profile.DisplayName, SubscriptionName = profile.SourceName }
+        };
+
+    public static ServerProbeResult WithSocketDiagnostics(ServerProbeResult result, ProbeSocketDiagnostics sockets)
+    {
+        if (result.Diagnostics is not { } diagnostics) return result;
+        if (!diagnostics.ProfileConfirmed && diagnostics.ErrorType != "Offline" && (sockets.ProtectionFailures > 0 || sockets.BindingFailures > 0))
+        {
+            var stage = sockets.ProtectionFailures > 0 ? "Защита сокета" : "Привязка сокета";
+            var failure = Failure(new ProbeFailureException(stage, "Connection"), stage, diagnostics.Method,
+                diagnostics.DurationMilliseconds, diagnostics.Platform);
+            result = failure with { IsDeferred = true, Diagnostics = diagnostics with
+                { Stage = stage, ErrorType = "Connection", ProfileConfirmed = false, TransportConfirmed = null } };
+        }
+        return result with { Diagnostics = result.Diagnostics! with { Sockets = sockets } };
+    }
+
     // The primary matches the desktop HTTPS check. The independent fallback also tests DNS.
     public static readonly Uri Primary = new("https://1.1.1.1/cdn-cgi/trace");
     public static readonly Uri Fallback = new("https://www.gstatic.com/generate_204");
+    public static readonly Uri TransportControl = new("http://www.gstatic.com/generate_204");
     public static TimeSpan ActiveHttpsAttemptBudget { get; } = TimeSpan.FromSeconds(5);
     public static ServerProbeResult ActiveTunnelDeferred(string platform) => new(null,
         "Проверка через туннель недоступна", IsDeferred: true,
@@ -42,12 +72,16 @@ public static class ProbePolicy
         if (stage is "Профиль" or "Profile" && error is InvalidOperationException) kind = "Configuration";
         if (stage is "AmneziaWG" or "Xray" && kind == "Internal") kind = "Runtime";
         var attempts = (error as ProbeFailureException)?.Diagnostics?.Attempts ?? "";
-        return new(null, ShortFailure(kind, stage), IsDeferred: kind == "Offline",
-            Diagnostics: new(method, stage, kind, milliseconds, false, VersionFor(platform), attempts, platform));
+        return new(null, ShortFailure(kind, stage), IsDeferred: kind is "Offline" or "RuntimeApi" or "RuntimeAssets",
+            Diagnostics: new(method, stage, kind, milliseconds, false, VersionFor(platform), attempts, platform,
+                AwgHandshake: (error as ProbeFailureException)?.Diagnostics?.AwgHandshake,
+                ServiceExitReason: (error as ProbeFailureException)?.Diagnostics?.ServiceExitReason,
+                XrayFailure: (error as XrayStartupException)?.Reason ?? (error as ProbeFailureException)?.Diagnostics?.XrayFailure));
     }
 
     public static string ShortFailure(string kind, string stage)
     {
+        if (kind == "ServiceStopped" && stage == "Служба проверки") return "Сбой проверки";
         var reason = kind switch
         {
             "Timeout" => "Тайм-аут",
@@ -57,6 +91,8 @@ public static class ProbePolicy
             "ControlService" => "Ошибка контрольного сайта",
             "Configuration" => "Ошибка конфигурации",
             "Runtime" => "Ошибка запуска",
+            "RuntimeApi" => "Несовместимый API ядра",
+            "RuntimeAssets" => "Нет файлов ядра",
             "Offline" => "Нет подключения к интернету",
             "ServiceStopped" => "Связь со службой потеряна",
             _ => "Ошибка проверки"
@@ -68,6 +104,8 @@ public static class ProbePolicy
             "Подключение к серверу" => "Соединение",
             "Профиль" => "Профиль",
             "Служба проверки" => "Служба проверки",
+            "Защита сокета" => "Защита сокета",
+            "Привязка сокета" => "Привязка сокета",
             "Транспорт AWG" => "Транспорт AWG",
             "AmneziaWG" => "AmneziaWG",
             "Handshake AWG" => "Handshake AWG",
@@ -191,4 +229,56 @@ public static class ProbePolicy
             using var response = await http.GetAsync(target, HttpCompletionOption.ResponseHeadersRead, cancellation);
             ValidateResponse(target, (int)response.StatusCode);
         }, token, attemptBudget, platform);
+
+    // The caller must route every request through this profile's scoped proxy.
+    // A real HTTP reply then proves data forwarding even when inner HTTPS fails.
+    // A failed HTTP check is inconclusive about the native transport handshake.
+    public static async Task<ServerProbeResult> CheckProfileHttpClientAsync(HttpClient http, CancellationToken token,
+        string platform = "Android", TimeSpan? attemptBudget = null)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var watch = Stopwatch.StartNew();
+        async Task<ServerProbeResult> Transport()
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            timeout.CancelAfter(attemptBudget ?? ActiveHttpsAttemptBudget);
+            try
+            {
+                using var response = await http.GetAsync(TransportControl, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                if (response.StatusCode != HttpStatusCode.NoContent) throw new ProbeFailureException("HTTP", "ControlService");
+                timeout.Token.ThrowIfCancellationRequested();
+                return Success(watch.Elapsed.TotalMilliseconds, "HTTP", "HTTP", false, platform: platform);
+            }
+            catch (Exception error)
+            {
+                token.ThrowIfCancellationRequested();
+                var failure = Failure(timeout.IsCancellationRequested ? new TimeoutException() : error,
+                    "HTTP", "HTTP", watch.Elapsed.TotalMilliseconds, platform);
+                return stop.IsCancellationRequested
+                    ? failure with { Diagnostics = failure.Diagnostics! with { ErrorType = "Superseded" } } : failure;
+            }
+        }
+        var transport = Transport();
+        ServerProbeResult result;
+        ServerProbeResult forwarding;
+        try
+        {
+            result = await CheckHttpClientAsync(http, token, platform, attemptBudget);
+            if (result.Diagnostics?.ProfileConfirmed == true) stop.Cancel();
+            forwarding = await transport;
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await transport; }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+        token.ThrowIfCancellationRequested();
+        return result with { Diagnostics = result.Diagnostics! with
+        {
+            DurationMilliseconds = watch.Elapsed.TotalMilliseconds,
+            TransportConfirmed = result.Diagnostics!.ProfileConfirmed || forwarding.Milliseconds is not null,
+            Attempts = $"HTTP через профиль: {forwarding.Diagnostics!.ErrorType} ({forwarding.Diagnostics.DurationMilliseconds:F0} мс)\n" + result.Diagnostics.Attempts
+        } };
+    }
 }

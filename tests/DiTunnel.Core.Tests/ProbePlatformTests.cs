@@ -6,6 +6,27 @@ namespace DiTunnel.Core.Tests;
 public sealed class ProbePlatformTests
 {
     [Theory]
+    [InlineData("Windows")]
+    [InlineData("Android")]
+    [InlineData("Linux")]
+    public async Task TimeoutAfterSuccessReportsOnlyTheCurrentAttempt(string platform)
+    {
+        var success = await ProbePolicy.CheckHttpsAsync((_, _) => Task.CompletedTask, default, platform: platform);
+        Assert.True(success.Diagnostics!.ProfileConfirmed);
+        var failure = await ProbePolicy.CheckHttpsAsync((_, _) => Task.FromException(new TimeoutException()), default, platform: platform);
+
+        Assert.Null(failure.Milliseconds);
+        Assert.Equal("HTTPS · Тайм-аут", failure.Message);
+        Assert.False(failure.Diagnostics!.ProfileConfirmed);
+        Assert.Equal("HTTPS", failure.Diagnostics.Stage);
+        Assert.Equal("Timeout", failure.Diagnostics.ErrorType);
+        Assert.Equal(platform, failure.Diagnostics.Platform);
+        Assert.Equal(2, failure.Diagnostics.Attempts.Split('\n').Length);
+        Assert.DoesNotContain(": None", failure.Diagnostics.Attempts);
+        Assert.Contains("Тип ошибки: Timeout\nРабота профиля подтверждена: нет", failure.Diagnostics.ToDisplayString());
+    }
+
+    [Theory]
     [InlineData("DNS сервера", "Dns", "DNS сервера · Ошибка DNS")]
     [InlineData("HTTPS", "Timeout", "HTTPS · Тайм-аут")]
     [InlineData("TLS", "Tls", "Ошибка TLS")]
