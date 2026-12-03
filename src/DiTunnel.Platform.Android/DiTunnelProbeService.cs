@@ -11,9 +11,10 @@ namespace DiTunnel.Platform.Android;
 
 [Service(Name = ServiceClassName, Exported = false, Process = ":probe", Permission = global::Android.Manifest.Permission.BindVpnService)]
 [Register(ServiceClassName)]
-public sealed class DiTunnelProbeService : global::Android.Net.VpnService
+public class DiTunnelProbeService : global::Android.Net.VpnService
 {
     public const string ServiceClassName = "com.divintyinteractive.ditunnel.DiTunnelProbeService";
+    protected virtual string ProcessSuffix => ":probe";
     private readonly CancellationTokenSource lifetime = new();
     private CommandHandler? handler;
     private Messenger? commands;
@@ -35,6 +36,8 @@ public sealed class DiTunnelProbeService : global::Android.Net.VpnService
         commands?.Dispose();
         handler?.Dispose();
         base.OnDestroy();
+        if (AndroidProcessIdentity.CurrentName == PackageName + ProcessSuffix)
+            global::Android.OS.Process.KillProcess(global::Android.OS.Process.MyPid());
     }
 
     private async Task RunAsync(string payload, Messenger reply, CancellationToken cancellationToken)
@@ -68,11 +71,46 @@ public sealed class DiTunnelProbeService : global::Android.Net.VpnService
     {
         public override void HandleMessage(Message message)
         {
+            if (message.What == AndroidProbeServiceBridge.Shutdown)
+            {
+                // The caller has consumed the result (or cancelled) before requesting shutdown.
+                if (AndroidProcessIdentity.CurrentName == owner.PackageName + owner.ProcessSuffix)
+                    global::Android.OS.Process.KillProcess(global::Android.OS.Process.MyPid());
+                return;
+            }
             if (message.What != AndroidProbeServiceBridge.Probe || message.ReplyTo is not { } reply ||
                 message.Data?.GetString(AndroidProbeServiceBridge.Payload) is not { } payload) return;
             var client = new Messenger(reply.Binder);
             var token = owner.lifetime.Token;
+            using var ready = Message.Obtain(null, AndroidProbeServiceBridge.Ready);
+            if (ready is null) { client.Dispose(); return; }
+            ready.Arg1 = global::Android.OS.Process.MyPid();
+            try { client.Send(ready); }
+            catch (RemoteException) { client.Dispose(); return; }
             _ = Task.Run(() => owner.RunAsync(payload, client, token));
         }
     }
 }
+
+[Service(Name = "com.divintyinteractive.ditunnel.DiTunnelProbeWorker2Service", Exported = false,
+    Process = ":probe2", Permission = global::Android.Manifest.Permission.BindVpnService)]
+[Register("com.divintyinteractive.ditunnel.DiTunnelProbeWorker2Service")]
+public sealed class DiTunnelProbeWorker2Service : DiTunnelProbeService
+{
+    protected override string ProcessSuffix => ":probe2";
+}
+
+[Service(Name = "com.divintyinteractive.ditunnel.DiTunnelProbeWorker3Service", Exported = false,
+    Process = ":probe3", Permission = global::Android.Manifest.Permission.BindVpnService)]
+[Register("com.divintyinteractive.ditunnel.DiTunnelProbeWorker3Service")]
+public sealed class DiTunnelProbeWorker3Service : DiTunnelProbeService { protected override string ProcessSuffix => ":probe3"; }
+
+[Service(Name = "com.divintyinteractive.ditunnel.DiTunnelProbeWorker4Service", Exported = false,
+    Process = ":probe4", Permission = global::Android.Manifest.Permission.BindVpnService)]
+[Register("com.divintyinteractive.ditunnel.DiTunnelProbeWorker4Service")]
+public sealed class DiTunnelProbeWorker4Service : DiTunnelProbeService { protected override string ProcessSuffix => ":probe4"; }
+
+[Service(Name = "com.divintyinteractive.ditunnel.DiTunnelProbeWorker5Service", Exported = false,
+    Process = ":probe5", Permission = global::Android.Manifest.Permission.BindVpnService)]
+[Register("com.divintyinteractive.ditunnel.DiTunnelProbeWorker5Service")]
+public sealed class DiTunnelProbeWorker5Service : DiTunnelProbeService { protected override string ProcessSuffix => ":probe5"; }

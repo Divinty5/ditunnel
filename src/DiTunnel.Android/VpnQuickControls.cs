@@ -17,6 +17,7 @@ internal static class VpnQuickControls
     public const string SelectAction = "com.divintyinteractive.ditunnel.control.SELECT";
     public const string RecoverAction = "com.divintyinteractive.ditunnel.control.RECOVER";
     public static Task RecoverAsync() => engine.RecoverConnectionAsync();
+    internal static Task WaitForConnectionOperationAsync() => engine.WaitForConnectionOperationAsync();
     internal static bool CanRecoverAfterSystemStop => engine.CanRecoverAfterSystemStop;
     public const string ProfileExtra = "profile_key";
     private static readonly SemaphoreSlim Gate = new(1, 1);
@@ -71,6 +72,7 @@ internal static class VpnQuickControls
 
     public static void EnsureLatencyMonitoring()
     {
+        if (engine.ManagesTunnelHealth) return;
         lock (LatencyGate)
         {
             var status = Status;
@@ -133,22 +135,15 @@ internal static class VpnQuickControls
     public static VpnStatus Status => engine.Status;
     public static bool Busy => Status.State is VpnConnectionState.Connecting or VpnConnectionState.Disconnecting or VpnConnectionState.Reconnecting;
     public static bool Active => Status.State is VpnConnectionState.Connected or VpnConnectionState.Reconnecting;
-    public static bool CanToggle => Status.State is not (VpnConnectionState.Connecting or VpnConnectionState.Disconnecting);
+    public static bool CanToggle => Status.State != VpnConnectionState.Disconnecting;
     internal static ImportedProfile? ActiveProfile => engine.ActiveProfile;
     internal static bool SubscriptionExhausted => IsSubscriptionExhausted(ActiveProfile);
     internal static bool IsSubscriptionExhausted(ImportedProfile? active) => active is not null
         && (Profiles().FirstOrDefault(p => p.Content == active.Content && p.SourceId == active.SourceId)?.Usage
             ?? Profiles().FirstOrDefault(p => p.SourceId == active.SourceId)?.Usage ?? active.Usage)?.IsExhausted(DateTimeOffset.UtcNow) == true;
     public static string StatusText => StatusTextFor(Status.State, SubscriptionExhausted);
-    internal static string StatusTextFor(VpnConnectionState state, bool subscriptionExhausted) => subscriptionExhausted ? L.T("Подписка исчерпана") : L.T(state switch
-    {
-        VpnConnectionState.Connecting => "Подключаем VPN…",
-        VpnConnectionState.Disconnecting => "Отключаем VPN…",
-        VpnConnectionState.Reconnecting => "Восстанавливаем VPN…",
-        VpnConnectionState.Connected => "Туннель VPN запущен",
-        VpnConnectionState.Error => "Не удалось подключиться",
-        _ => "VPN отключён"
-    });
+    internal static string StatusTextFor(VpnConnectionState state, bool subscriptionExhausted) =>
+        L.T(subscriptionExhausted ? "Подписка исчерпана" : VpnStatusText.ForState(state));
     public static string Key(ImportedProfile profile) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(profile.SourceId + "\n" + profile.Content)));
 
     public static void Initialize(Context owner, AndroidVpnEngine vpnEngine, AndroidProfileStore profileStore)
@@ -201,6 +196,15 @@ internal static class VpnQuickControls
 
     public static async Task ExecuteAsync(string? action, string? profileKey = null)
     {
+        // The original connect command owns Gate while it retries. STOP must
+        // cancel it before acquiring that gate, just like DisconnectAsync does.
+        if (action == ToggleAction && Status.State is VpnConnectionState.Connecting or VpnConnectionState.Reconnecting)
+        {
+            try { await engine.DisconnectAsync(); }
+            catch { ShowMessage("Не удалось отключить VPN; повторите отключение."); }
+            finally { Refresh(); }
+            return;
+        }
         if (!await Gate.WaitAsync(0)) return;
         try
         {

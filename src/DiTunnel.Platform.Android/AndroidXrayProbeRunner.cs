@@ -6,8 +6,6 @@ using DiTunnel.Infrastructure.Xray;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace DiTunnel.Platform.Android;
 
@@ -18,6 +16,7 @@ internal static class AndroidXrayProbeRunner
     // object because Go DNS may keep an in-flight callback even after ResetDNS.
     private static readonly BoundSocketController DnsController = new();
     private static bool controllerRegistered;
+    private static readonly LibXrayInvocation Runtime = new(global::LibXray.LibXray.Invoke);
 
     public static async Task<ServerProbeResult> MeasureAsync(Context context, ImportedProfile profile, CancellationToken cancellationToken)
     {
@@ -33,6 +32,7 @@ internal static class AndroidXrayProbeRunner
         ConnectivityManager? manager = null;
         var configuringDns = false;
         var startingXray = false;
+        SocketBinding? binding = null;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         try
         {
@@ -57,7 +57,8 @@ internal static class AndroidXrayProbeRunner
             // protect its test sockets as well, so they cannot re-enter an active VPN.
             var service = context as VpnService;
             using var permission = service is null ? null : VpnService.Prepare(service);
-            DnsController.Binding = new(network.NetworkHandle, permission is null ? service : null);
+            binding = new(network.NetworkHandle, permission is null ? service : null);
+            DnsController.Binding = binding;
 
             stage = "Xray";
             budget.CancelAfter(AndroidProbePolicy.XrayProfileBudget);
@@ -67,7 +68,7 @@ internal static class AndroidXrayProbeRunner
             configuringDns = true;
             global::LibXray.LibXray.SetDNS(DnsController, "1.1.1.1:53");
             startingXray = true;
-            if (!Invoke("runXrayFromJson", new JsonObject { ["configJSON"] = AndroidProbeBatchConfiguration.Build([item]) }))
+            if (!Runtime.Run(AndroidProbeBatchConfiguration.Build([item])))
                 throw new AndroidProbeException(stage, "Runtime");
 
             await SocksTcpProbe.WaitForListenerAsync(item.Port, item.Credentials, () => true, budget.Token);
@@ -79,6 +80,7 @@ internal static class AndroidXrayProbeRunner
             using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
             var result = await AndroidProbePolicy.CheckHttpClientAsync(http, budget.Token);
             result = result with { Diagnostics = result.Diagnostics! with { DurationMilliseconds = watch.Elapsed.TotalMilliseconds } };
+            result = ProbePolicy.WithSocketDiagnostics(result, binding.Tracker.Snapshot());
             if (result.Milliseconds is null && IsOffline(manager))
                 return ProbePolicy.NetworkUnavailable("HTTPS", watch.Elapsed.TotalMilliseconds, "Android");
             return AndroidProbePolicy.ActiveTunnelResult(result);
@@ -90,13 +92,14 @@ internal static class AndroidXrayProbeRunner
                 return ProbePolicy.NetworkUnavailable("HTTPS", watch.Elapsed.TotalMilliseconds, "Android");
             var failure = AndroidProbePolicy.Failure(budget.IsCancellationRequested ? new TimeoutException() : error,
                 stage, "HTTPS", watch.Elapsed.TotalMilliseconds);
+            if (binding is not null) failure = ProbePolicy.WithSocketDiagnostics(failure, binding.Tracker.Snapshot());
             return stage is "Служба проверки" or "Xray" || failure.Diagnostics?.ErrorType is "Internal" or "Runtime"
                 ? failure with { IsDeferred = true } : failure;
         }
         finally
         {
             if (startingXray)
-                try { _ = Invoke("stopXray", new JsonObject()); } catch { }
+                try { _ = Runtime.Stop(); } catch { }
             if (configuringDns)
                 try { global::LibXray.LibXray.ResetDNS(); } catch { }
             DnsController.Binding = null;
@@ -132,25 +135,19 @@ internal static class AndroidXrayProbeRunner
 #pragma warning restore CA1422
     }
 
-    private static bool Invoke(string method, JsonObject payload)
-    {
-        var request = new JsonObject { ["apiVersion"] = 1, ["method"] = method, ["payload"] = payload }.ToJsonString();
-        var responseJson = global::LibXray.LibXray.Invoke(request) ?? throw new InvalidOperationException();
-        using var response = JsonDocument.Parse(responseJson);
-        return response.RootElement.TryGetProperty("success", out var success) && success.GetBoolean();
-    }
-
     private sealed class BoundSocketController : Java.Lang.Object, global::LibXray.IDialerController
     {
         internal volatile SocketBinding? Binding;
         public bool ProtectFd(long fileDescriptor)
         {
             var binding = Binding;
-            return binding is not null && fileDescriptor is >= 0 and <= int.MaxValue
-                && (binding.Service is null || binding.Service.Protect((int)fileDescriptor))
-                && AndroidPhysicalNetwork.BindSocket(binding.NetworkHandle, fileDescriptor);
+            return binding?.Tracker.ProtectFd(fileDescriptor) == true;
         }
     }
 
-    private sealed record SocketBinding(long NetworkHandle, VpnService? Service);
+    private sealed record SocketBinding(long NetworkHandle, VpnService? Service)
+    {
+        internal AndroidSocketBindingTracker Tracker { get; } = new(Service is null ? null : Service.Protect,
+            descriptor => AndroidPhysicalNetwork.BindSocket(NetworkHandle, descriptor));
+    }
 }

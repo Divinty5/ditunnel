@@ -48,6 +48,7 @@ public class DiTunnelAwgService : global::Android.Net.VpnService
     private async Task StartAsync(Bundle data, Messenger reply)
     {
         var stage = VpnStartupStage.AwgTransport;
+        System.Diagnostics.Stopwatch? handshakeWatch = null;
         void Progress(VpnStartupStage value)
         {
             stage = value;
@@ -60,7 +61,6 @@ public class DiTunnelAwgService : global::Android.Net.VpnService
             var network = AndroidXrayProbeRunner.FindPhysicalNetwork(manager)
                 ?? throw new InvalidOperationException("Нет доступной физической сети.");
             Progress(VpnStartupStage.AwgTransport);
-            var watch = System.Diagnostics.Stopwatch.StartNew();
             runtime = await Task.Run(() => new AndroidAmneziaWgRuntime(data.GetString("configuration")!, data.GetString("probe")!, data.GetString("endpoint")!, fd =>
             {
                 if (!Protect(fd)) return false;
@@ -70,16 +70,25 @@ public class DiTunnelAwgService : global::Android.Net.VpnService
                 return true;
             }), lifetime.Token);
             Progress(VpnStartupStage.AwgHandshake);
+            handshakeWatch = System.Diagnostics.Stopwatch.StartNew();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(18));
+            var attemptedRenewals = 0;
             while (!runtime.HasHandshake)
             {
                 lifetime.Token.ThrowIfCancellationRequested();
                 if (timeout.IsCancellationRequested) throw new TimeoutException("AmneziaWG: сервер не подтвердил handshake за 18 секунд.");
+                if (AndroidAwgHandshakeRecovery.ShouldRenew(handshakeWatch.Elapsed, attemptedRenewals, runtime.TransportDiagnostics))
+                {
+                    attemptedRenewals++;
+                    Progress(VpnStartupStage.AwgTransport);
+                    await Task.Run(runtime.TryRenewTransport, lifetime.Token);
+                    Progress(VpnStartupStage.AwgHandshake);
+                }
                 await Task.Delay(200, lifetime.Token);
             }
             lifetime.Token.ThrowIfCancellationRequested();
-            Send(reply, AndroidAwgBridgeClient.ReadyMessage, port: runtime.Port, delay: watch.Elapsed.TotalMilliseconds);
+            Send(reply, AndroidAwgBridgeClient.ReadyMessage, port: runtime.Port, delay: handshakeWatch.Elapsed.TotalMilliseconds, transport: runtime.TransportDiagnostics);
         }
         catch (Exception error)
         {
@@ -88,11 +97,12 @@ public class DiTunnelAwgService : global::Android.Net.VpnService
             var kind = ProbePolicy.Classify(error);
             if (kind == "Internal" && stage is VpnStartupStage.AwgTransport or VpnStartupStage.AwgRuntime)
                 kind = stage == VpnStartupStage.AwgTransport ? "Connection" : "Runtime";
-            Send(reply, AndroidAwgBridgeClient.ErrorMessage, stage: stage, error: $"{message} ({stage}; {error.GetType().Name})", errorType: kind);
+            Send(reply, AndroidAwgBridgeClient.ErrorMessage, stage: stage, error: $"{message} ({stage}; {error.GetType().Name})", errorType: kind,
+                delay: handshakeWatch?.Elapsed.TotalMilliseconds ?? 0, transport: runtime?.TransportDiagnostics);
         }
         finally { data.Dispose(); reply.Dispose(); }
     }
-    private static void Send(Messenger reply, int code, VpnStartupStage? stage = null, int port = 0, string? error = null, double delay = 0, string? errorType = null)
+    private static void Send(Messenger reply, int code, VpnStartupStage? stage = null, int port = 0, string? error = null, double delay = 0, string? errorType = null, ProbeAwgTransportDiagnostics? transport = null)
     {
         try
         {
@@ -101,6 +111,13 @@ public class DiTunnelAwgService : global::Android.Net.VpnService
             if (stage is { } value) data.PutString("stage", value.ToString());
             if (port > 0) data.PutInt("port", port);
             data.PutDouble("delay", delay);
+            if (transport is { } udp)
+            {
+                data.PutLong("udpSent", udp.SentPackets);
+                data.PutLong("udpReceived", udp.ReceivedPackets);
+                data.PutLong("udpSendErrors", udp.SendErrors);
+                data.PutLong("udpSocketRenewals", udp.SocketRenewals);
+            }
             if (error is not null) data.PutString("error", error);
             if (errorType is not null) data.PutString("errorType", errorType);
             message.Data = data;
@@ -112,6 +129,13 @@ public class DiTunnelAwgService : global::Android.Net.VpnService
     {
         public override void HandleMessage(Message message)
         {
+            if (message.What == AndroidAwgBridgeClient.ShutdownMessage)
+            {
+                var name = AndroidProcessIdentity.CurrentName;
+                if (name == owner.PackageName + ":awg" || name == owner.PackageName + ":awgprobe")
+                    global::Android.OS.Process.KillProcess(global::Android.OS.Process.MyPid());
+                return;
+            }
             if (message.What != AndroidAwgBridgeClient.StartMessage || message.ReplyTo is not { } reply || owner.requested) return;
             owner.requested = true;
             _ = owner.StartAsync(new Bundle(message.Data), new Messenger(reply.Binder));

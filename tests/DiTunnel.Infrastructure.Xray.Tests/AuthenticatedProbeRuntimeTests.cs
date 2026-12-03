@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using DiTunnel.Core.Profiles;
 using DiTunnel.Platform.Android;
 
@@ -10,6 +12,82 @@ namespace DiTunnel.Infrastructure.Xray.Tests;
 [Collection("Xray runtime")]
 public sealed class AuthenticatedProbeRuntimeTests
 {
+    [Fact]
+    public async Task ActualHysteriaSalamanderAuthenticatesAndForwardsHttpWithVerifiedServerTls()
+    {
+        var runtime = FindRuntime();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = deadline.Token;
+        using var target = new TcpListener(IPAddress.Loopback, 0); target.Start();
+        var targetPort = ((IPEndPoint)target.LocalEndpoint).Port;
+        int upstreamPort;
+        using (var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+            upstreamPort = ((IPEndPoint)udp.Client.LocalEndPoint!).Port;
+        using var key = RSA.Create(2048);
+        var certificateRequest = new CertificateRequest("CN=hy2.test.invalid", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        certificateRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        var names = new SubjectAlternativeNameBuilder(); names.AddDnsName("hy2.test.invalid");
+        certificateRequest.CertificateExtensions.Add(names.Build());
+        using var certificate = certificateRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+        static JsonArray Lines(string pem) => new(pem.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => (JsonNode?)line.TrimEnd('\r')).ToArray());
+        var profile = XrayProfileConverter.Convert(new ImportedProfile("Synthetic", "Hysteria 2",
+            $"hy2://synthetic-auth@127.0.0.1:{upstreamPort}?obfs=salamander&obfs-password=synthetic-mask&sni=hy2.test.invalid"));
+        var stream = profile.Outbound["streamSettings"]!.DeepClone();
+        stream["tlsSettings"] = new JsonObject { ["certificates"] = new JsonArray(new JsonObject
+        {
+            ["certificate"] = Lines(certificate.ExportCertificatePem()), ["key"] = Lines(key.ExportPkcs8PrivateKeyPem())
+        }) };
+        var server = new JsonObject
+        {
+            ["log"] = new JsonObject { ["loglevel"] = "debug" },
+            ["inbounds"] = new JsonArray(new JsonObject
+            {
+                ["listen"] = "127.0.0.1", ["port"] = upstreamPort, ["protocol"] = "hysteria",
+                ["settings"] = new JsonObject { ["version"] = 2,
+                    ["clients"] = new JsonArray(new JsonObject { ["auth"] = "synthetic-auth" }) },
+                ["streamSettings"] = stream
+            }),
+            ["outbounds"] = new JsonArray(new JsonObject { ["protocol"] = "freedom",
+                ["settings"] = XrayRuntimeCollection.AllowTestHttpEndpoint(targetPort) })
+        };
+        profile.Outbound["streamSettings"]!["tlsSettings"]!["certificates"] = new JsonArray(new JsonObject
+        {
+            ["usage"] = "verify", ["certificate"] = Lines(certificate.ExportCertificatePem())
+        });
+        profile.Outbound["streamSettings"]!["tlsSettings"]!["disableSystemRoot"] = true;
+        var serverRuntime = Environment.GetEnvironmentVariable("DITUNNEL_TEST_HY2_SERVER_XRAY") ?? runtime;
+        Assert.True(File.Exists(serverRuntime));
+        await using var upstream = Manager(serverRuntime);
+        var logs = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        upstream.LogReceived += entry => logs.Enqueue("server: " + entry.Message);
+        await upstream.StartFromJsonAsync(server.ToJsonString(), token);
+        var outbound = new AndroidProbeOutbound(profile, "127.0.0.1", ReservePort());
+        await using var proxy = Manager(runtime);
+        proxy.LogReceived += entry => logs.Enqueue("client: " + entry.Message);
+        var clientConfiguration = JsonNode.Parse(AndroidProbeBatchConfiguration.Build([outbound]))!;
+        clientConfiguration["log"]!["loglevel"] = "debug";
+        await proxy.StartFromJsonAsync(clientConfiguration.ToJsonString(), token);
+        await SocksTcpProbe.WaitForListenerAsync(outbound.Port, outbound.Credentials, () => proxy.IsRunning, token);
+        var serve = Task.Run(async () =>
+        {
+            using var connection = await target.AcceptTcpClientAsync(token);
+            using var reader = new StreamReader(connection.GetStream(), Encoding.ASCII, leaveOpen: true);
+            Assert.Equal("GET /transport-evidence HTTP/1.1", await reader.ReadLineAsync(token));
+            while (await reader.ReadLineAsync(token) is { Length: > 0 }) { }
+            await connection.GetStream().WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"), token);
+        }, token);
+        using var http = new HttpClient(new SocketsHttpHandler { Proxy = outbound.Credentials.CreateProxy(outbound.Port), UseProxy = true });
+        try { Assert.Equal("OK", await http.GetStringAsync($"http://127.0.0.1:{targetPort}/transport-evidence", token)); }
+        catch (Exception error)
+        {
+            deadline.Cancel();
+            try { await serve; } catch { }
+            Assert.Fail(error.GetType().Name + "\n" + string.Join("\n", logs));
+        }
+        await serve;
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

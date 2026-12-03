@@ -32,6 +32,7 @@ internal static class AndroidVpnRuntimeState
         Write(context, false, global::Android.OS.Process.MyPid(), state.ProfileKey, true, true);
     }
     public static bool ServiceOwnsRecovery(Context context) => Read(context).ServiceRecovery;
+    internal static int ProcessId(Context context) => Read(context).Pid;
     public static void Clear(Context context)
     {
         var state = Read(context);

@@ -45,14 +45,13 @@ public sealed class AndroidServerProbe(Context context) : IProgressiveServerProb
                     return results.Select(result => result!).ToArray();
                 }
                 var configurations = new XrayProfileConfiguration?[profiles.Count];
+                var awgIndexes = new List<int>();
                 for (var index = 0; index < profiles.Count; index++)
                 {
                     // AWG list probes use a separate helper with no system TUN.
                     // Only missing VPN permission defers an offline check.
                     if (AmneziaWgProfileConverter.IsAmneziaWg(profiles[index]))
-                        Complete(index, await AndroidProbeFailureIsolation.RunAsync(
-                            () => ProbeAmneziaWgAsync(profiles[index], mode, cancellationToken),
-                            error => ProbeFailure(error, "AmneziaWG"), cancellationToken));
+                        awgIndexes.Add(index);
                     else
                     {
                         try { configurations[index] = XrayProfileConverter.Convert(profiles[index]); }
@@ -60,6 +59,24 @@ public sealed class AndroidServerProbe(Context context) : IProgressiveServerProb
                         { Complete(index, ProbeFailure(new AndroidProbeException("Профиль", "Configuration"), "Профиль")); }
                     }
                 }
+                async Task RunAwgAsync()
+                {
+                    // The single AWG helper remains serial, alongside two isolated Xray workers.
+                    foreach (var index in awgIndexes)
+                        Complete(index, await AndroidProbeFailureIsolation.RunAsync(
+                            () => ProbeAmneziaWgAsync(profiles[index], mode, cancellationToken),
+                            error => ProbeFailure(error, "AmneziaWG"), cancellationToken));
+                }
+                async Task RunXrayAsync()
+                {
+                var parallelism = 2;
+                try
+                {
+                    using var memory = new global::Android.App.ActivityManager.MemoryInfo();
+                    (context.GetSystemService(Context.ActivityService) as global::Android.App.ActivityManager)?.GetMemoryInfo(memory);
+                    parallelism = AndroidProbeConcurrency.Select(memory.TotalMem, memory.AvailMem, memory.LowMemory);
+                }
+                catch { }
                 var indexes = Enumerable.Range(0, profiles.Count).Where(index => configurations[index] is not null).ToArray();
                 var runtimeIndexes = indexes;
                 if (mode == ServerProbeMode.Fast)
@@ -74,13 +91,17 @@ public sealed class AndroidServerProbe(Context context) : IProgressiveServerProb
                         });
                     runtimeIndexes = indexes.Where(index => configurations[index]!.ServerTransport == KillSwitchTransportProtocol.Udp).ToArray();
                 }
-                foreach (var index in runtimeIndexes)
-                {
-                    var watch = Stopwatch.StartNew();
-                    Complete(index, await AndroidProbeFailureIsolation.RunAsync(
-                        () => AndroidProbeServiceBridge.ProbeAsync(context, profiles[index], cancellationToken),
-                        error => AndroidProbePolicy.ServiceFailure(error, watch.Elapsed.TotalMilliseconds), cancellationToken));
+                await Parallel.ForEachAsync(runtimeIndexes,
+                    new ParallelOptions { MaxDegreeOfParallelism = parallelism, CancellationToken = cancellationToken },
+                    async (index, token) =>
+                    {
+                        var watch = Stopwatch.StartNew();
+                        Complete(index, await AndroidProbeFailureIsolation.RunAsync(
+                            () => AndroidProbeServiceBridge.ProbeAsync(context, profiles[index], token),
+                            error => AndroidProbePolicy.ServiceFailure(error, watch.Elapsed.TotalMilliseconds), token));
+                    });
                 }
+                await Task.WhenAll(RunAwgAsync(), RunXrayAsync());
             }
             finally { XrayProbeGate.Release(); }
         }
@@ -96,6 +117,11 @@ public sealed class AndroidServerProbe(Context context) : IProgressiveServerProb
     private static ServerProbeResult ProbeFailure(Exception error, string stage) => AndroidProbePolicy.Failure(error, stage, "HTTPS", 0);
 
     private async Task<ServerProbeResult> ProbeAmneziaWgAsync(ImportedProfile profile, ServerProbeMode mode, CancellationToken cancellationToken)
+        => mode == ServerProbeMode.Https
+            ? await AndroidAwgProbeRetry.RunAsync(token => ProbeAmneziaWgOnceAsync(profile, mode, token), cancellationToken)
+            : await ProbeAmneziaWgOnceAsync(profile, mode, cancellationToken);
+
+    private async Task<ServerProbeResult> ProbeAmneziaWgOnceAsync(ImportedProfile profile, ServerProbeMode mode, CancellationToken cancellationToken)
     {
         var watch = Stopwatch.StartNew();
         var stage = "Профиль";
@@ -118,7 +144,7 @@ public sealed class AndroidServerProbe(Context context) : IProgressiveServerProb
                 stage = "AmneziaWG";
                 // A dedicated probe process cannot stop or replace the active AWG helper.
                 // It owns no TUN: only this test traffic goes through its SOCKS/netstack.
-                using var bridge = new AndroidAwgBridgeClient(context, configuration, address, _ => { }, probe: true);
+                await using var bridge = new AndroidAwgBridgeClient(context, configuration, address, _ => { }, probe: true);
                 await bridge.StartAsync(timeout.Token);
                 // An authenticated handshake alone does not verify HTTPS/data forwarding.
                 stage = "HTTPS";

@@ -8,6 +8,7 @@ namespace DiTunnel.Platform.Android;
 
 public sealed class AndroidVpnEngine : IProfileVpnEngine
 {
+    public const string KeepAliveAction = "com.divintyinteractive.ditunnel.control.HOLD_CONNECTION";
     private readonly Context context;
     private readonly IAndroidVpnPermissionRequester permissionRequester;
     private readonly Func<SplitTunnelPolicy> splitTunnelPolicy;
@@ -17,6 +18,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     private readonly SemaphoreSlim lifecycle = new(1, 1);
     private readonly object connectionLock = new();
     private CancellationTokenSource? pendingConnection;
+    private TaskCompletionSource? pendingCompletion;
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? healthCancellation;
     private CancellationTokenSource? networkChangeCancellation;
@@ -62,7 +64,8 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     public bool CanRecoverAfterSystemStop => !disposed && pendingConnection is null
         && AndroidVpnRuntimeState.ServiceOwnsRecovery(context) && !AndroidVpnRuntimeState.IsVpnProcessAlive(context);
     public bool RequiresAdministrator => false;
-    public bool IsNetworkProtectionActive => status.State == VpnConnectionState.Connected && AndroidVpnRuntimeState.IsVpnProcessRunning(context);
+    public bool IsNetworkProtectionActive => AndroidVpnRuntimeState.IsVpnProcessRunning(context);
+    public bool ManagesTunnelHealth => true;
     public event EventHandler<VpnStatus>? StatusChanged;
     // Owned by the foreground control service, independently of an Activity. A fresh
     // native process is started explicitly; Sticky restart is only the OS fallback.
@@ -111,12 +114,18 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
                 SetStatus(new(VpnConnectionState.Error, message, Probe: failure));
                 throw new ProbeFailureException("Сеть", "Offline", message) { Diagnostics = failure.Diagnostics };
             }
-            await ConnectCoreAsync(profile, cancellationToken, recovering: false);
+            await ConnectWithRetriesAsync(profile, cancellationToken, recovering: false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             activeProfile = null;
             SetStatus(VpnStatus.Disconnected);
+            throw;
+        }
+        catch (Exception error)
+        {
+            StopHealthMonitor();
+            SetConnectionFailure(profile, error, cancellationToken);
             throw;
         }
         finally { EndConnection(operation); lifecycle.Release(); }
@@ -150,11 +159,11 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         cancellationToken = operation.Token;
         try
         {
-            SetStatus(new(VpnConnectionState.Reconnecting, $"Останавливаем текущий туннель перед переключением на {profile.Name}…"));
+            SetStatus(new(VpnConnectionState.Reconnecting, $"Останавливаем текущий туннель перед переключением на {profile.DisplayName}…"));
             StopHealthMonitor();
             await StopCoreAsync(cancellationToken);
-            SetStatus(new(VpnConnectionState.Reconnecting, $"Запускаем Android VPN для сервера {profile.Name}…"));
-            await ConnectCoreAsync(profile, cancellationToken, recovering: true);
+            SetStatus(new(VpnConnectionState.Reconnecting, $"Запускаем Android VPN для сервера {profile.DisplayName}…"));
+            await ConnectWithRetriesAsync(profile, cancellationToken, recovering: true);
         }
         catch (Exception error)
         {
@@ -170,13 +179,29 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     private CancellationTokenSource BeginConnection(CancellationToken token)
     {
         var operation = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token);
-        lock (connectionLock) pendingConnection = operation;
+        lock (connectionLock)
+        {
+            pendingConnection = operation;
+            pendingCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
         return operation;
     }
     private void EndConnection(CancellationTokenSource operation)
     {
+        TaskCompletionSource? completed = null;
         lock (connectionLock)
-            if (ReferenceEquals(pendingConnection, operation)) pendingConnection = null;
+            if (ReferenceEquals(pendingConnection, operation))
+            {
+                pendingConnection = null;
+                completed = pendingCompletion;
+                pendingCompletion = null;
+            }
+        completed?.TrySetResult();
+    }
+
+    public Task WaitForConnectionOperationAsync()
+    {
+        lock (connectionLock) return pendingCompletion?.Task ?? Task.CompletedTask;
     }
 
     public async ValueTask DisposeAsync()
@@ -193,8 +218,41 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         lifecycle.Dispose();
     }
 
-    private async Task ConnectCoreAsync(ImportedProfile profile, CancellationToken cancellationToken, bool recovering)
+    private async Task ConnectWithRetriesAsync(ImportedProfile profile, CancellationToken token, bool recovering)
     {
+        // A retry can spend minutes between native VPN sessions. Keep the existing
+        // foreground controller alive until EndConnection, also for Activity starts.
+        context.StartForegroundService(new Intent().SetComponent(new ComponentName(context.PackageName!,
+            "com.divintyinteractive.ditunnel.VpnControlService")).SetAction(KeepAliveAction));
+        StopHealthMonitor();
+        var history = new AndroidConnectionAttemptHistory();
+        try
+        {
+            await AndroidConnectionAttempts.RunAsync(
+                (attempt, cancellation) => ConnectCoreAsync(profile, cancellation, recovering, attempt, history),
+                async (schedule, lastError, cancellation) =>
+                {
+                    await WaitForAvailablePhysicalNetworkAsync(cancellation);
+                    if (!recovering && schedule.Attempt == 1) return;
+                    var delay = schedule.Attempt == 1 ? TimeSpan.Zero : schedule.Delay;
+                    SetStatus(new(recovering ? VpnConnectionState.Reconnecting : VpnConnectionState.Connecting,
+                        $"Подключаем VPN, попытка {schedule.Attempt} из 10…"));
+                    if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellation);
+                    await WaitForAvailablePhysicalNetworkAsync(cancellation);
+                }, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            StopHealthMonitor();
+            // Cancellation can arrive just after the final successful native start.
+            try { await StopCoreAsync(CancellationToken.None); } catch { }
+            throw;
+        }
+    }
+
+    private async Task ConnectCoreAsync(ImportedProfile profile, CancellationToken cancellationToken, bool recovering, int attempt, AndroidConnectionAttemptHistory history)
+    {
+        SubscriptionAccess.EnsureAvailable(profile);
         if (!await permissionRequester.RequestAsync(cancellationToken))
         {
             SetStatus(new(VpnConnectionState.Disconnected, "Разрешение на VPN не предоставлено."));
@@ -202,12 +260,14 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         }
 
         SetStatus(new(recovering ? VpnConnectionState.Reconnecting : VpnConnectionState.Connecting,
-            recovering ? $"Запускаем новый туннель через {profile.Name}…" : "Запускаем Android VPN…"));
+            recovering ? $"Запускаем новый туннель через {profile.DisplayName}…" : "Запускаем Android VPN…"));
         var completion = AndroidVpnServiceBridge.ExpectStart();
+        var startupWatch = System.Diagnostics.Stopwatch.StartNew();
         AndroidVpnStartupDiagnostics.Record(context, VpnStartupStage.Service);
-        context.StartForegroundService(AndroidVpnServiceBridge.CreateStartIntent(context, profile, splitTunnelPolicy(), blockAds(), strictAdBlocking(), ipv4Only()));
+        ProbeHandshakeDiagnostics? handshake = null;
         try
         {
+            context.StartForegroundService(AndroidVpnServiceBridge.CreateStartIntent(context, profile, splitTunnelPolicy(), blockAds(), strictAdBlocking(), ipv4Only()));
             VpnStatus started;
             try { started = await completion.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken); }
             catch (TimeoutException)
@@ -219,38 +279,69 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
                 var message = started.Message ?? "Не удалось запустить Android VPN.";
                 if (started.Probe is { Diagnostics: { } diagnostics } failure)
                     throw new AndroidVpnStartupException(message, failure, diagnostics);
-                throw new InvalidOperationException(message);
+                throw new AndroidProbeException("Xray", "Runtime");
             }
             activeProfile = profile;
-            SetStatus(new(VpnConnectionState.Connected,
+            handshake = started.Probe?.Diagnostics?.AwgHandshake;
+            var connectedAt = DateTimeOffset.UtcNow;
+            SetStatus(new(recovering ? VpnConnectionState.Reconnecting : VpnConnectionState.Connecting,
                 "Туннель Android VPN запущен. Проверяем HTTPS через VPN…",
-                DateTimeOffset.UtcNow));
-            // Control-site failure is inconclusive, never a reason to tear down a working TUN.
-            var check = await new AndroidServerProbe(context).ProbeActiveTunnelAsync(cancellationToken);
+                connectedAt));
+            var check = ProbePolicy.WithProfileContext(await new AndroidServerProbe(context).ProbeActiveTunnelAsync(cancellationToken), profile);
+            if (await AndroidVpnServiceBridge.ReadSocketDiagnosticsAsync(context, cancellationToken) is { } sockets)
+                check = ProbePolicy.WithSocketDiagnostics(check, sockets);
+            cancellationToken.ThrowIfCancellationRequested();
+            check = history.Record(ProbePolicy.WithAwgHandshake(check, handshake), attempt);
+            AndroidConnectionAttempts.RequireVerified(check);
             SetStatus(new(VpnConnectionState.Connected,
-                AndroidProbePolicy.TunnelMessage(check), status.ConnectedAt, check.Milliseconds, check));
+                AndroidProbePolicy.TunnelMessage(check), connectedAt, check.Milliseconds, check));
             StartHealthMonitor();
         }
         catch (Exception error)
         {
-            if (!recovering) StopHealthMonitor();
+            StopHealthMonitor();
             try { await StopCoreAsync(CancellationToken.None); } catch { }
-            if (!recovering) SetConnectionFailure(profile, error, cancellationToken);
-            throw;
+            cancellationToken.ThrowIfCancellationRequested();
+            var failure = error is AndroidVpnStartupException startup ? startup.Result
+                : AndroidProbePolicy.StartupFailure(error, "Служба VPN", startupWatch.Elapsed.TotalMilliseconds);
+            failure = ProbePolicy.WithProfileContext(history.Record(ProbePolicy.WithAwgHandshake(failure, handshake), attempt), profile);
+            activeProfile = profile;
+            // Publish every completed attempt, rather than retaining an old green
+            // latency in the profile list until all ten attempts have failed.
+            SetStatus(new(VpnConnectionState.Reconnecting, failure.Message, Probe: failure));
+            throw new AndroidVpnStartupException(failure.Message, failure, failure.Diagnostics!);
         }
     }
 
     private void SetConnectionFailure(ImportedProfile profile, Exception error, CancellationToken cancellationToken)
     {
-        var failure = cancellationToken.IsCancellationRequested ? null : (error as AndroidVpnStartupException)?.Result;
-        activeProfile = failure is null ? null : profile;
+        var exhausted = error as AndroidConnectionAttemptsExhaustedException;
+        var lastError = exhausted?.LastError ?? error;
+        var failure = cancellationToken.IsCancellationRequested ? null : (lastError as AndroidVpnStartupException)?.Result;
+        if (!cancellationToken.IsCancellationRequested && failure is null && lastError is ProbeFailureException { Diagnostics: { } details })
+            failure = ProbePolicy.Failure(lastError, details.Stage, details.Method, details.DurationMilliseconds);
+        if (failure is not null) failure = ProbePolicy.WithProfileContext(failure, profile);
+        activeProfile = cancellationToken.IsCancellationRequested ? null : profile;
         var message = error is InvalidOperationException or NotSupportedException or FormatException or TimeoutException
             ? error.Message : "Не удалось запустить Android VPN.";
+        if (exhausted is not null) message = exhausted.Message + (failure is null ? "" : " " + failure.Message);
+        else if (failure is not null) message = "Не удалось запустить Android VPN. " + failure.Message;
         SetStatus(cancellationToken.IsCancellationRequested ? VpnStatus.Disconnected
             : new(VpnConnectionState.Error, message, Probe: failure));
     }
 
     private async Task StopCoreAsync(CancellationToken cancellationToken)
+    {
+        try { await StopNativeSessionAsync(cancellationToken); }
+        finally
+        {
+            // STOP may time out after a native crash. Clear the recovery owner even
+            // then, or a later widget refresh can resurrect an exhausted operation.
+            AndroidVpnRuntimeState.Clear(context);
+        }
+    }
+
+    private async Task StopNativeSessionAsync(CancellationToken cancellationToken)
     {
         // RunningAppProcesses is deliberately incomplete on current Android versions and
         // some vendor firmwares. It must never be used as a condition for sending STOP:
@@ -292,14 +383,35 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     {
         try
         {
+            var health = new AndroidTunnelHealth();
+            var nextCheck = AndroidConnectionAttempts.IsVerified(status.Probe ?? new(null, ""))
+                ? DateTimeOffset.UtcNow.AddMinutes(1) : DateTimeOffset.UtcNow;
             while (!token.IsCancellationRequested)
             {
                 await Task.Delay(2000, token);
-                if (status.State != VpnConnectionState.Connected || AndroidVpnRuntimeState.IsVpnProcessRunning(context)) continue;
-                BeginRecovery();
+                if (status.State != VpnConnectionState.Connected) continue;
+                if (!AndroidVpnRuntimeState.IsVpnProcessRunning(context)) { BeginRecovery(); return; }
+                if (DateTimeOffset.UtcNow < nextCheck || activeProfile is not { } profile) continue;
+                var connectedAt = status.ConnectedAt;
+                var check = ProbePolicy.WithProfileContext(await new AndroidServerProbe(context).ProbeActiveTunnelAsync(token), profile);
+                if (await AndroidVpnServiceBridge.ReadSocketDiagnosticsAsync(context, token) is { } sockets)
+                    check = ProbePolicy.WithSocketDiagnostics(check, sockets);
+                token.ThrowIfCancellationRequested();
+                if (status.State != VpnConnectionState.Connected || status.ConnectedAt != connectedAt ||
+                    activeProfile is not { } current || current.Content != profile.Content || current.SourceId != profile.SourceId) return;
+                var recover = health.Observe(check);
+                SetStatus(new(VpnConnectionState.Connected, AndroidProbePolicy.TunnelMessage(check),
+                    connectedAt, check.Milliseconds, check));
+                if (recover) { BeginRecovery(); return; }
+                nextCheck = DateTimeOffset.UtcNow + (health.Failures == 1 ? TimeSpan.FromSeconds(3) : TimeSpan.FromMinutes(1));
             }
         }
         catch (OperationCanceledException) { }
+        catch
+        {
+            // An unexpected probe/service failure must not silently kill monitoring.
+            if (!token.IsCancellationRequested && status.State == VpnConnectionState.Connected) BeginRecovery();
+        }
     }
 
     private void RegisterNetworkMonitor()
@@ -425,7 +537,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     {
         try { await RecoverAsync(profile, cancellation.Token); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch { SetStatus(new(VpnConnectionState.Error, "Не удалось восстановить VPN. Повторите подключение.")); }
+        catch (Exception error) { SetConnectionFailure(profile, error, cancellation.Token); }
         finally
         {
             if (ReferenceEquals(recoveryCancellation, cancellation)) recoveryCancellation = null;
@@ -435,36 +547,15 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
 
     private async Task RecoverAsync(ImportedProfile profile, CancellationToken cancellationToken)
     {
-        var failedAttempts = 0;
-        while (!cancellationToken.IsCancellationRequested)
+        await lifecycle.WaitAsync(cancellationToken);
+        using var operation = BeginConnection(cancellationToken);
+        try
         {
-            await WaitForAvailablePhysicalNetworkAsync(cancellationToken);
-            var schedule = ReconnectSchedule.CreateForActiveTunnel(failedAttempts);
-            if (schedule is null)
-            {
-                SetStatus(new(VpnConnectionState.Error, "Автоматическое восстановление остановлено после 10 попыток. Повторите подключение вручную."));
-                return;
-            }
-            var delay = failedAttempts == 0 ? TimeSpan.Zero : schedule.Delay;
-            SetStatus(new(VpnConnectionState.Reconnecting, delay == TimeSpan.Zero
-                ? $"Сеть восстановлена. Переподключаем VPN, попытка {schedule.Attempt} из 10…"
-                : $"Соединение потеряно. Попытка {schedule.Attempt} из 10 через {delay.TotalSeconds:0} с…"));
-            try
-            {
-                if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellationToken);
-                await lifecycle.WaitAsync(cancellationToken);
-                using var operation = BeginConnection(cancellationToken);
-                try
-                {
-                    try { await StopCoreAsync(CancellationToken.None); } catch { AndroidVpnRuntimeState.TerminateVpnProcess(context); }
-                    await ConnectCoreAsync(profile, operation.Token, recovering: true);
-                    return;
-                }
-                finally { EndConnection(operation); lifecycle.Release(); }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
-            catch { failedAttempts++; }
+            StopHealthMonitor();
+            try { await StopCoreAsync(CancellationToken.None); } catch { AndroidVpnRuntimeState.TerminateVpnProcess(context); }
+            await ConnectWithRetriesAsync(profile, operation.Token, recovering: true);
         }
+        finally { EndConnection(operation); lifecycle.Release(); }
     }
 
     private async Task WaitForAvailablePhysicalNetworkAsync(CancellationToken cancellationToken)
@@ -493,6 +584,8 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         if (pendingConnection is not null || status.State is VpnConnectionState.Connecting or VpnConnectionState.Disconnecting) return;
         if (value.State == VpnConnectionState.Connected)
         {
+            if (!AndroidVpnRuntimeState.IsVpnProcessRunning(context)) return;
+            if (status.State == VpnConnectionState.Connected) return;
             activeProfile = AndroidVpnRuntimeState.ReadActiveProfile(context) ?? activeProfile;
             SetStatus(value);
             StartHealthMonitor();

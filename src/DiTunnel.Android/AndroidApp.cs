@@ -26,6 +26,8 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<App.App>
         // engine facade, widget controller and selected profile. VpnService owns
         // background restoration, including when this process is not running.
         if (AndroidProcessIdentity.CurrentName != PackageName) return;
+        try { AndroidAppExitReport.Initialize(this); } catch { } // Optional diagnostics must never prevent startup.
+        App.App.ReadPreviousExitReport = () => AndroidAppExitReport.Previous;
         AndroidLocaleCoordinator.Initialize(this);
         App.App.Platform = App.AppPlatform.Android;
         App.QrScanner.ScanAsync = QrScannerCoordinator.Instance.ScanAsync;

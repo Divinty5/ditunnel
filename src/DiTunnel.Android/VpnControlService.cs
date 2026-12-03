@@ -43,7 +43,8 @@ public sealed class VpnControlService : Service
     {
         try
         {
-            if (action == VpnQuickControls.RecoverAction) await VpnQuickControls.RecoverAsync();
+            if (action == DiTunnel.Platform.Android.AndroidVpnEngine.KeepAliveAction) await VpnQuickControls.WaitForConnectionOperationAsync();
+            else if (action == VpnQuickControls.RecoverAction) await VpnQuickControls.RecoverAsync();
             else await VpnQuickControls.ExecuteAsync(action, key);
         }
         finally
