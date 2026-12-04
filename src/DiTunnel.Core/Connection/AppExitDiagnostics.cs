@@ -5,7 +5,9 @@ namespace DiTunnel.Core.Connection;
 // Only generated categories and timestamps. Exception messages, trace text,
 // profiles and endpoints are deliberately absent from this separate report.
 public sealed record AppExitDiagnostics(string Platform, string ClientVersion, DateTimeOffset Timestamp,
-    int ReasonCode, string? ExceptionType = null)
+    int ReasonCode, string? ExceptionType = null, int? ProcessId = null, string ProcessRole = "Main",
+    int? Status = null, int? Importance = null, long? PssKiB = null, long? RssKiB = null,
+    string? SystemDetail = null, string[]? ManagedFrames = null, NativeCrashDiagnostics? NativeCrash = null)
 {
     public sealed record Candidate(string ProcessName, int Pid, long Timestamp, int ReasonCode);
     public static Candidate? SelectOwnExit(IEnumerable<Candidate> entries, string ownProcessName, int previousPid, long startedAt)
@@ -20,8 +22,33 @@ public sealed record AppExitDiagnostics(string Platform, string ClientVersion, D
     {
         -1 => "ManagedCrash", 1 => "ExitSelf", 2 => "Signal", 3 => "LowMemory", 4 => "Crash", 5 => "NativeCrash",
         6 => "ANR", 7 => "InitializationFailure", 8 => "PermissionChange", 9 => "ResourceLimit",
-        10 or 11 => "UserStopped", 12 => "DependencyDied", 14 => "Freezer", _ => "Unknown"
+        10 or 11 => "UserStopped", 12 => "DependencyDied", 13 => "Other", 14 => "Freezer",
+        15 => "PackageStateChange", 16 => "PackageUpdated", 17 => "MemoryLimiter", _ => "Unknown"
     };
+
+    public static string DescriptionCode(string? description)
+    {
+        if (description is null || description.Length > 8192) return "Unavailable";
+        bool Has(string value) => description.Contains(value, StringComparison.OrdinalIgnoreCase);
+        return Has("low memory") || Has("lowmemorykiller") || Has("lmkd") ? "MemoryPressure"
+            : Has("out of memory") || Has("OutOfMemoryError") ? "OutOfMemory"
+            : Has("SIGSEGV") ? "SegmentationFault" : Has("SIGABRT") ? "AbortSignal"
+            : Has("not responding") || Has("ANR in") ? "NotResponding"
+            : Has("force stop") || Has("force-stop") ? "ForceStop"
+            : Has("package update") || Has("package replaced") ? "PackageUpdate" : "Unavailable";
+    }
+
+    public static string[] ExceptionFrames(Exception error)
+    {
+        try
+        {
+            return (new System.Diagnostics.StackTrace(error, false).GetFrames() ?? [])
+                .Select(frame => frame.GetMethod()).Where(method => method?.DeclaringType?.Namespace?.StartsWith("DiTunnel", StringComparison.Ordinal) == true)
+                .Select(method => (method!.DeclaringType!.FullName + "." + method.Name).Replace('<', '_').Replace('>', '_'))
+                .Where(IsCode).Take(8).ToArray();
+        }
+        catch { return []; }
+    }
 
     public static string ExceptionCode(Exception error)
     {
@@ -32,10 +59,27 @@ public sealed record AppExitDiagnostics(string Platform, string ClientVersion, D
             || ns.StartsWith("Java", StringComparison.Ordinal))) && IsCode(name) ? name : "Other";
     }
 
-    public static bool IsCode(string value) => value.Length is > 0 and <= 160
+    public static bool IsCode(string? value) => value is { Length: > 0 and <= 160 }
         && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '+' or '`' or '-');
 
-    public string ToDisplayString() =>
-        $"Предыдущее завершение приложения\nDi-Tunnel {Platform} {ClientVersion}\nВремя UTC: {Timestamp.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}\nПричина завершения: {ReasonName(ReasonCode)}"
-        + (ExceptionType is { } type && IsCode(type) ? $"\nТип исключения: {type}" : "");
+    public static string LocalTime(DateTimeOffset timestamp, TimeZoneInfo? zone = null) => TimeZoneInfo.ConvertTime(timestamp, zone ?? TimeZoneInfo.Local).ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture);
+    public string ToDisplayString() => ToDisplayString(TimeZoneInfo.Local);
+    public string ToDisplayString(TimeZoneInfo zone) =>
+        $"Предыдущее завершение приложения\nDi-Tunnel {Platform} {ClientVersion}\nВремя: {LocalTime(Timestamp, zone)}\nПричина завершения: {ReasonName(ReasonCode)}"
+        + $"\nКод причины: {ReasonCode}"
+        + (ProcessId is > 0 ? $"\nПроцесс: {AppExitHistory.SafeRole(ProcessRole)}; PID {ProcessId}" : "")
+        + (Status is { } status ? $"\nКод завершения/сигнал: {status}" : "")
+        + (Importance is { } importance ? $"\nВажность процесса: {importance}" : "")
+        + (PssKiB is > 0 ? $"\nПоследний PSS процесса: {PssKiB} КиБ" : "")
+        + (RssKiB is > 0 ? $"\nПоследний RSS процесса: {RssKiB} КиБ" : "")
+        + (SystemDetail is { } detail && AppExitHistory.IsDetail(detail) ? $"\nПризнак из описания системы: {detail}" : "")
+        + (ReasonCode == 0 ? Platform == "Android" ? "\nAndroid не уточнил причину завершения." : "\nПричина завершения недоступна. Время — последнее известное событие." : "")
+        + (ExceptionType is { } type && IsCode(type) ? $"\nТип исключения: {type}" : "")
+        + (NativeCrash is { } native ? NativeText(NativeCrashDiagnostics.Clean(native)) : "")
+        + (ManagedFrames is { Length: > 0 } frames ? "\nКадры Di-Tunnel без параметров и путей:\n" + string.Join("\n", frames.Where(IsCode).Take(8)) : "");
+    private static string NativeText(NativeCrashDiagnostics native) =>
+        $"\nПодробности NativeCrash: {native.Availability}"
+        + (native.Availability == "Available" ? $"\nСигнал: {native.SignalName} ({native.Signal}); код: {native.SignalCode}; память: {native.MemoryError}"
+            + "\nНативный стек сбойного потока (смещения в библиотеках):\n"
+            + string.Join("\n", (native.Frames ?? []).Select((f, index) => $"#{index:00} {f.Module} +0x{f.RelativePc:x}" + (f.BuildId.Length > 0 ? $"; BuildId={f.BuildId}" : ""))) : "");
 }

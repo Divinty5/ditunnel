@@ -9,6 +9,13 @@ public static class XrayServerProbe
 {
     public static async Task<double> MeasureAsync(XrayProfileConfiguration configuration, IPAddress address, string runtime, CancellationToken cancellationToken, bool useHttps = true, string? outboundSourceAddress = null, bool tcpOnly = false, TimeSpan? probeTimeout = null, Func<Process, IXrayProcessLifetime>? processLifetimeFactory = null, string platform = "Windows")
     {
+        var result = await ProbeAsync(configuration, address, runtime, cancellationToken, useHttps, outboundSourceAddress, tcpOnly, probeTimeout, processLifetimeFactory, platform);
+        if (result.Milliseconds is { } delay) return delay;
+        throw new ProbeFailureException(result.Diagnostics!.Stage, result.Diagnostics.ErrorType) { Diagnostics = result.Diagnostics };
+    }
+
+    public static async Task<ServerProbeResult> ProbeAsync(XrayProfileConfiguration configuration, IPAddress address, string runtime, CancellationToken cancellationToken, bool useHttps = true, string? outboundSourceAddress = null, bool tcpOnly = false, TimeSpan? probeTimeout = null, Func<Process, IXrayProcessLifetime>? processLifetimeFactory = null, string platform = "Windows")
+    {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var budget = probeTimeout ?? TimeSpan.FromSeconds(12);
         timeout.CancelAfter(budget);
@@ -31,9 +38,12 @@ public static class XrayServerProbe
         });
         var certificateError = 0;
         var listenerError = 0;
+        var startupReason = XrayStartupReason.Unknown;
         var stage = "Xray";
         manager.LogReceived += entry =>
         {
+            var reason = XrayStartupFailure.Classify(entry.Message);
+            if (reason != XrayStartupReason.Unknown) startupReason = reason;
             if (entry.Message.Contains("x509:", StringComparison.OrdinalIgnoreCase) || entry.Message.Contains("failed to verify certificate", StringComparison.OrdinalIgnoreCase))
                 Interlocked.Exchange(ref certificateError, 1);
             if (entry.Message.Contains("failed to listen", StringComparison.OrdinalIgnoreCase) || entry.Message.Contains("bind:", StringComparison.OrdinalIgnoreCase))
@@ -47,27 +57,31 @@ public static class XrayServerProbe
             {
                 stage = "TLS";
                 if (configuration.SupportsIpv4)
-                    return await SocksTcpProbe.MeasureAsync(port, IPAddress.Parse("1.1.1.1"), 443, credentials, timeout.Token);
-                return await SocksTcpProbe.MeasureAsync(port, IPAddress.Parse("2606:4700:4700::1111"), 443, credentials, timeout.Token,
-                    new System.Net.Security.SslClientAuthenticationOptions { TargetHost = "one.one.one.one" });
+                    return ProbePolicy.Success(await SocksTcpProbe.MeasureAsync(port, IPAddress.Parse("1.1.1.1"), 443, credentials, timeout.Token), "TLS", "TLS", true, platform: platform);
+                return ProbePolicy.Success(await SocksTcpProbe.MeasureAsync(port, IPAddress.Parse("2606:4700:4700::1111"), 443, credentials, timeout.Token,
+                    new System.Net.Security.SslClientAuthenticationOptions { TargetHost = "one.one.one.one" }), "TLS", "TLS", true, platform: platform);
             }
             stage = useHttps ? "HTTPS" : "HTTP";
-            using var handler = new HttpClientHandler { UseProxy = true, Proxy = credentials.CreateProxy(port) };
+            using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = true, Proxy = credentials.CreateProxy(port) };
             using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
             if (useHttps)
             {
-                var check = await ProbePolicy.CheckHttpClientAsync(client, timeout.Token, platform);
-                if (check.Milliseconds is { } delay) return delay;
-                if (Volatile.Read(ref certificateError) != 0) throw new ProbeFailureException("TLS", "Tls");
-                throw new ProbeFailureException(check.Diagnostics!.Stage, check.Diagnostics.ErrorType) { Diagnostics = check.Diagnostics };
+                var check = await ProbePolicy.CheckProfileHttpClientAsync(client, timeout.Token, platform, ProbePolicy.ActiveHttpsAttemptBudget);
+                if (check.Milliseconds is not null) return check;
+                if (startupReason != XrayStartupReason.Unknown) throw new XrayStartupException(startupReason);
+                if (Volatile.Read(ref certificateError) != 0)
+                    return check with { Message = ProbePolicy.ShortFailure("Tls", "TLS"), Diagnostics = check.Diagnostics! with { Stage = "TLS", ErrorType = "Tls" } };
+                return check;
             }
             var watch = Stopwatch.StartNew();
             var target = useHttps ? configuration.SupportsIpv4 ? "https://1.1.1.1/cdn-cgi/trace" : "https://one.one.one.one/cdn-cgi/trace" : "http://cp.cloudflare.com/";
             using var request = new HttpRequestMessage(useHttps ? HttpMethod.Get : HttpMethod.Head, target);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             response.EnsureSuccessStatusCode();
-            return watch.Elapsed.TotalMilliseconds;
+            return ProbePolicy.Success(watch.Elapsed.TotalMilliseconds, "HTTP", "HTTP", true, platform: platform);
         }
+        catch (Exception) when (startupReason != XrayStartupReason.Unknown && !cancellationToken.IsCancellationRequested)
+        { throw new XrayStartupException(startupReason); }
         catch (InvalidOperationException) when (Volatile.Read(ref listenerError) != 0)
         {
             throw new ProbeFailureException("Xray", "Runtime");

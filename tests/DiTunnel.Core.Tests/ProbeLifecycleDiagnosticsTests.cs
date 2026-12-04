@@ -29,7 +29,9 @@ public sealed class ProbeLifecycleDiagnosticsTests
     [InlineData(8, 3, false, 5)]
     [InlineData(8, 1, false, 2)]
     [InlineData(4, 3, false, 2)]
-    [InlineData(8, 3, true, 2)]
+    [InlineData(8, 3, true, 1)]
+    [InlineData(8, 0, false, 1)]
+    [InlineData(3, 2, false, 1)]
     public void ParallelismAccountsForMemory(long totalGb, long availableGb, bool lowMemory, int expected)
         => Assert.Equal(expected, AndroidProbeConcurrency.Select(totalGb << 30, availableGb << 30, lowMemory));
 

@@ -7,6 +7,8 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\DiTunnel.Platform.Android\BoundedProbeWorkers.cs" Link="BoundedProbeWorkers.cs" />
+    <Compile Include="..\..\src\DiTunnel.Platform.Android\AdaptiveProbeGate.cs" Link="AdaptiveProbeGate.cs" />
+    <Compile Include="..\..\src\DiTunnel.Platform.Android\NativeRuntimeWarmup.cs" Link="NativeRuntimeWarmup.cs" />
     <Compile Include="..\..\src\DiTunnel.Platform.Android\LibXrayInvocation.cs" Link="LibXrayInvocation.cs" />
     <Compile Include="..\..\src\DiTunnel.Platform.Android\AndroidProbeConcurrency.cs" Link="AndroidProbeConcurrency.cs" />
     <PackageReference Include="coverlet.collector" />

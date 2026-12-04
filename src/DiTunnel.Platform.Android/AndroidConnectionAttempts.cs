@@ -29,52 +29,21 @@ internal static class AndroidConnectionAttempts
         throw new AndroidVpnStartupException(result.Message, result, result.Diagnostics!);
     }
 
-    internal static bool CanRetry(Exception error) => ProbePolicy.Classify(error) is
-        "Timeout" or "Connection" or "Tls" or "Dns" or "Offline" or "ControlService" or "Runtime" or "ServiceStopped";
-
+    internal static bool CanRetry(Exception error) => ConnectionAttempts.CanRetry(error);
     internal static async Task RunAsync(Func<int, CancellationToken, Task> connect,
-        Func<ReconnectSchedule, Exception?, CancellationToken, Task> prepare,
-        CancellationToken token)
+        Func<ReconnectSchedule, Exception?, CancellationToken, Task> prepare, CancellationToken token)
     {
-        Exception? lastError = null;
-        var consecutiveCoreFailures = 0;
-        for (var failed = 0; ; failed++)
-        {
-            token.ThrowIfCancellationRequested();
-            var schedule = ReconnectSchedule.CreateForActiveTunnel(failed);
-            if (schedule is null) throw new AndroidConnectionAttemptsExhaustedException(lastError!);
-            await prepare(schedule, lastError, token);
-            token.ThrowIfCancellationRequested();
-            try
-            {
-                await connect(schedule.Attempt, token);
-                token.ThrowIfCancellationRequested();
-                return;
-            }
-            catch (Exception error)
-            {
-                token.ThrowIfCancellationRequested();
-                if (!CanRetry(error)) throw;
-                consecutiveCoreFailures = error is ProbeFailureException { Stage: "Xray", ErrorType: "Runtime" }
-                    ? consecutiveCoreFailures + 1 : 0;
-                // A fresh process is already used for each attempt. Repeating the
-                // same local startup failure ten times does not test the network.
-                if (consecutiveCoreFailures >= 2) throw;
-                lastError = error;
-            }
-        }
+        try { await ConnectionAttempts.RunAsync(connect, prepare, token); }
+        catch (ConnectionAttemptsExhaustedException error) { throw new AndroidConnectionAttemptsExhaustedException(error.LastError); }
     }
+
 }
 
 internal sealed class AndroidConnectionAttemptHistory
 {
-    private readonly SortedDictionary<int, string> attempts = [];
-    internal ServerProbeResult Record(ServerProbeResult result, int attempt)
-    {
-        if (result.Diagnostics is not { } diagnostics) return result;
-        attempts[attempt] = diagnostics.AttemptLine(attempt);
-        return result with { Diagnostics = diagnostics with { Connection = new(attempt, 10, string.Join("\n", attempts.Values)) } };
-    }
+    private readonly ConnectionAttemptHistory shared = new();
+    internal ServerProbeResult Record(ServerProbeResult result, int attempt) => shared.Record(result, attempt);
+
 }
 
 internal sealed class AndroidTunnelHealth

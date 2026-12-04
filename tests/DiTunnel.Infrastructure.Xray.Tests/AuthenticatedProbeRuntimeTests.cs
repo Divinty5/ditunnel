@@ -34,7 +34,9 @@ public sealed class AuthenticatedProbeRuntimeTests
         var profile = XrayProfileConverter.Convert(new ImportedProfile("Synthetic", "Hysteria 2",
             $"hy2://synthetic-auth@127.0.0.1:{upstreamPort}?obfs=salamander&obfs-password=synthetic-mask&sni=hy2.test.invalid"));
         var stream = profile.Outbound["streamSettings"]!.DeepClone();
-        stream["tlsSettings"] = new JsonObject { ["certificates"] = new JsonArray(new JsonObject
+        // The pinned Linux core defaults server TLS to h2/http1.1. Model an
+        // actual Hy2 server explicitly; newer cores supply h3 automatically.
+        stream["tlsSettings"] = new JsonObject { ["alpn"] = new JsonArray("h3"), ["certificates"] = new JsonArray(new JsonObject
         {
             ["certificate"] = Lines(certificate.ExportCertificatePem()), ["key"] = Lines(key.ExportPkcs8PrivateKeyPem())
         }) };
@@ -204,7 +206,7 @@ public sealed class AuthenticatedProbeRuntimeTests
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "DiTunnel.sln"))) root = root.Parent;
         Assert.NotNull(root);
-        var runtime = Path.Combine(root.FullName, ".tools", "xray", "26.6.27", "windows-x64", "xray.exe");
+        var runtime = Path.Combine(root.FullName, ".tools", "xray", "26.11.9", "windows-x64", "xray.exe");
         Assert.True(OperatingSystem.IsWindows() && File.Exists(runtime), "Set DITUNNEL_TEST_XRAY to the pinned local native runtime.");
         return runtime;
     }

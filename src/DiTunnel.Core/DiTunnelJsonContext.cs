@@ -10,4 +10,6 @@ namespace DiTunnel.Core;
 [JsonSerializable(typeof(ServerProbeResult[]))]
 [JsonSerializable(typeof(ServerProbeResult))]
 [JsonSerializable(typeof(ProbeDiagnostics))]
+[JsonSerializable(typeof(VpnStatus))]
+[JsonSerializable(typeof(AppExitHistoryState))]
 public partial class DiTunnelJsonContext : JsonSerializerContext;
