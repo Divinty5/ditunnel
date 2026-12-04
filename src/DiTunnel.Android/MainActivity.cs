@@ -1,4 +1,5 @@
 using Android.App;
+using DiTunnel.Platform.Android;
 using Android.Content;
 using Android.Content.PM;
 using Android.OS;
@@ -43,6 +44,7 @@ public sealed class MainActivity : AvaloniaMainActivity
 
     protected override void OnStop()
     {
+        AndroidAppDiagnostics.Record(DiTunnel.Core.Connection.AppDiagnosticEventKind.UiHidden);
         if (Content is ApplicationShell shell) shell.SetMapHostVisible(false);
         base.OnStop();
     }
@@ -50,6 +52,7 @@ public sealed class MainActivity : AvaloniaMainActivity
     protected override void OnResume()
     {
         base.OnResume();
+        AndroidAppDiagnostics.Record(DiTunnel.Core.Connection.AppDiagnosticEventKind.UiVisible);
         if (Content is ApplicationShell shell) shell.RestoreSubscriptionsOnResume();
         VpnQuickControls.Refresh();
         if (VpnQuickControls.CanRecoverAfterSystemStop) _ = VpnQuickControls.RecoverAsync();

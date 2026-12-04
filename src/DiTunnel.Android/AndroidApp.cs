@@ -18,6 +18,8 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<App.App>
 
     public override void OnCreate()
     {
+        // Run in helper processes too, before their service starts concurrent checks.
+        AndroidNativeStartup.Prepare();
         // Application constructors run before Android attaches the Context. Profile paths,
         // Keystore and system services become available in OnCreate.
         AndroidLocalization.Translate = text => App.L.Translate(text,
@@ -26,6 +28,11 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<App.App>
         // engine facade, widget controller and selected profile. VpnService owns
         // background restoration, including when this process is not running.
         if (AndroidProcessIdentity.CurrentName != PackageName) return;
+        AndroidNativeStartup.Prepare(() =>
+        {
+            // Only the UI uses Skia; do not load its renderer into native probe workers.
+            using var bitmap = new SkiaSharp.SKBitmap(1, 1);
+        });
         try { AndroidAppExitReport.Initialize(this); } catch { } // Optional diagnostics must never prevent startup.
         App.App.ReadPreviousExitReport = () => AndroidAppExitReport.Previous;
         AndroidLocaleCoordinator.Initialize(this);
@@ -78,6 +85,16 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<App.App>
         return base.CustomizeAppBuilder(builder)
             .WithInterFont()
             .LogToTrace();
+    }
+    public override void OnTrimMemory(global::Android.Content.TrimMemory level)
+    {
+        if (DiTunnel.Core.Connection.AppDiagnosticEvents.Observer is not null) AndroidAppDiagnostics.MemoryWarning((int)level);
+        base.OnTrimMemory(level);
+    }
+    public override void OnLowMemory()
+    {
+        if (DiTunnel.Core.Connection.AppDiagnosticEvents.Observer is not null) AndroidAppDiagnostics.MemoryWarning(80);
+        base.OnLowMemory();
     }
     public override void OnConfigurationChanged(global::Android.Content.Res.Configuration newConfig)
     {

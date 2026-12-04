@@ -610,6 +610,10 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
 
     private void SetStatus(VpnStatus value)
     {
+        AndroidAppDiagnostics.Record(AppDiagnosticEventKind.VpnStateChanged, value.State.ToString());
+        if (value.Probe is { Milliseconds: null, Diagnostics: { } diagnostics } && diagnostics.ErrorType != "None")
+            AppDiagnosticEvents.Record(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.WorkerExited, diagnostics.ErrorType,
+                Stage: diagnostics.Stage, DurationMilliseconds: (long)diagnostics.DurationMilliseconds));
         status = value;
         StatusChanged?.Invoke(this, value);
     }

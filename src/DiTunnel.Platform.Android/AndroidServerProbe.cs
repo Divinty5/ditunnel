@@ -10,6 +10,7 @@ namespace DiTunnel.Platform.Android;
 public sealed class AndroidServerProbe(Context context) : IProgressiveServerProbe, IActiveTunnelProbe
 {
     private static readonly SemaphoreSlim XrayProbeGate = new(1, 1);
+    private static readonly AdaptiveProbeGate RuntimeGate = new(5);
     private readonly Context context = context.ApplicationContext ?? context;
 
     public async Task<ServerProbeResult> ProbeAsync(ImportedProfile profile, CancellationToken cancellationToken = default, ServerProbeMode mode = ServerProbeMode.Fast)
@@ -23,6 +24,30 @@ public sealed class AndroidServerProbe(Context context) : IProgressiveServerProb
         => Task.Run(() => ProbeManyCoreAsync(profiles, progress, cancellationToken, mode), cancellationToken);
 
     private async Task<IReadOnlyList<ServerProbeResult>> ProbeManyCoreAsync(IReadOnlyList<ImportedProfile> profiles,
+        IProgress<(int Index, ServerProbeResult Result)>? progress, CancellationToken cancellationToken, ServerProbeMode mode)
+    {
+        AndroidAppDiagnostics.Record(AppDiagnosticEventKind.ProbeBatchStarted, mode == ServerProbeMode.Https ? "HTTPS" : "Fast", profiles.Count);
+        try { return await ProbeManyBatchAsync(profiles, progress, cancellationToken, mode); }
+        finally { AndroidAppDiagnostics.Record(AppDiagnosticEventKind.ProbeBatchFinished, cancellationToken.IsCancellationRequested ? "Cancelled" : "None", profiles.Count); }
+    }
+
+    private async Task<ServerProbeResult> ProbeRuntimeAsync(Func<CancellationToken, Task<ServerProbeResult>> probe, string protocol, CancellationToken token)
+        => await RuntimeGate.RunAsync(() => AndroidAppDiagnostics.ReadParallelism(context), async currentToken =>
+        {
+            AndroidAppDiagnostics.Record(AppDiagnosticEventKind.ProbeStarted, protocol, running: RuntimeGate.Running, limit: AndroidAppDiagnostics.Parallelism);
+            try
+            {
+                var result = await probe(currentToken);
+                AppDiagnosticEvents.Record(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.ProbeFinished, result.Diagnostics?.ErrorType ?? "Unknown",
+                    Running: RuntimeGate.Running, Limit: AndroidAppDiagnostics.Parallelism, Stage: result.Diagnostics?.Stage ?? "",
+                    DurationMilliseconds: (long)(result.Diagnostics?.DurationMilliseconds ?? 0)));
+                return result;
+            }
+            catch (OperationCanceledException) { AndroidAppDiagnostics.Record(AppDiagnosticEventKind.ProbeFinished, "Cancelled"); throw; }
+            catch (Exception error) { AppDiagnosticEvents.Failure(protocol == "AWG" ? "AmneziaWG" : "Xray", error); throw; }
+        }, token);
+
+    private async Task<IReadOnlyList<ServerProbeResult>> ProbeManyBatchAsync(IReadOnlyList<ImportedProfile> profiles,
         IProgress<(int Index, ServerProbeResult Result)>? progress, CancellationToken cancellationToken, ServerProbeMode mode)
     {
         var results = new ServerProbeResult?[profiles.Count];
@@ -61,22 +86,14 @@ public sealed class AndroidServerProbe(Context context) : IProgressiveServerProb
                 }
                 async Task RunAwgAsync()
                 {
-                    // The single AWG helper remains serial, alongside two isolated Xray workers.
+                    // AWG is serial and shares the current memory budget with Xray.
                     foreach (var index in awgIndexes)
                         Complete(index, await AndroidProbeFailureIsolation.RunAsync(
-                            () => ProbeAmneziaWgAsync(profiles[index], mode, cancellationToken),
+                            () => ProbeRuntimeAsync(token => ProbeAmneziaWgAsync(profiles[index], mode, token), "AWG", cancellationToken),
                             error => ProbeFailure(error, "AmneziaWG"), cancellationToken));
                 }
                 async Task RunXrayAsync()
                 {
-                var parallelism = 2;
-                try
-                {
-                    using var memory = new global::Android.App.ActivityManager.MemoryInfo();
-                    (context.GetSystemService(Context.ActivityService) as global::Android.App.ActivityManager)?.GetMemoryInfo(memory);
-                    parallelism = AndroidProbeConcurrency.Select(memory.TotalMem, memory.AvailMem, memory.LowMemory);
-                }
-                catch { }
                 var indexes = Enumerable.Range(0, profiles.Count).Where(index => configurations[index] is not null).ToArray();
                 var runtimeIndexes = indexes;
                 if (mode == ServerProbeMode.Fast)
@@ -92,12 +109,12 @@ public sealed class AndroidServerProbe(Context context) : IProgressiveServerProb
                     runtimeIndexes = indexes.Where(index => configurations[index]!.ServerTransport == KillSwitchTransportProtocol.Udp).ToArray();
                 }
                 await Parallel.ForEachAsync(runtimeIndexes,
-                    new ParallelOptions { MaxDegreeOfParallelism = parallelism, CancellationToken = cancellationToken },
+                    new ParallelOptions { MaxDegreeOfParallelism = 5, CancellationToken = cancellationToken },
                     async (index, token) =>
                     {
                         var watch = Stopwatch.StartNew();
                         Complete(index, await AndroidProbeFailureIsolation.RunAsync(
-                            () => AndroidProbeServiceBridge.ProbeAsync(context, profiles[index], token),
+                            () => ProbeRuntimeAsync(currentToken => AndroidProbeServiceBridge.ProbeAsync(context, profiles[index], currentToken), "Xray", token),
                             error => AndroidProbePolicy.ServiceFailure(error, watch.Elapsed.TotalMilliseconds), token));
                     });
                 }

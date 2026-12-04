@@ -9,6 +9,10 @@ namespace DiTunnel.Platform.Android;
 // Protect() alone does not select the network used by an unconnected QUIC socket.
 internal static class AndroidPhysicalNetwork
 {
+    // Resolve the import before concurrent native callbacks. fd=-1 cannot name a socket;
+    // network=0 therefore cannot change any existing socket's network association.
+    internal static void PrepareSocketBinding() => _ = android_setsocknetwork(0, -1);
+
     internal static async Task<IPAddress[]> ResolveAsync(Network network, string host, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();

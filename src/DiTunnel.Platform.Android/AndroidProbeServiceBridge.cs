@@ -31,9 +31,11 @@ internal static class AndroidProbeServiceBridge
     private static async Task<ServerProbeResult> ProbeCoreAsync(Context context, ImportedProfile profile, Worker worker, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var handler = new ReplyHandler();
+        // Android may still dispatch a callback after UnbindService. Let the
+        // Java/.NET bridge own callback peers, as for the AWG bridge.
+        var handler = new ReplyHandler();
         using var replies = new Messenger(handler);
-        using var connection = new Connection(handler.Completion);
+        var connection = new Connection(handler.Completion);
         using var intent = new Intent(context, worker.ServiceType);
         if (!context.BindService(intent, connection, Bind.AutoCreate)) throw Unavailable();
         var sent = false;
@@ -57,6 +59,9 @@ internal static class AndroidProbeServiceBridge
         {
             var pid = handler.ProcessId.Task.IsCompletedSuccessfully ? handler.ProcessId.Task.Result : 0;
             var reason = ReadExitReason(context, pid, context.PackageName + worker.ProcessSuffix, startedAt);
+            if (reason is "LowMemory" or "MemoryLimiter") AndroidAppDiagnostics.MemoryWarning(80);
+            AppDiagnosticEvents.Record(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.WorkerExited,
+                reason is "LowMemory" or "MemoryLimiter" ? "LowMemory" : "ServiceStopped", Stage: "Служба проверки"));
             var failure = AndroidProbePolicy.ServiceFailure(error, 0);
             throw new AndroidProbeException("Служба проверки", "ServiceStopped")
                 { Diagnostics = failure.Diagnostics! with { ServiceExitReason = reason } };
@@ -101,6 +106,8 @@ internal static class AndroidProbeServiceBridge
                     _ = connection.Binder.Task.Result.UnlinkToDeath(connection, 0);
             }
             catch { }
+            connection.Close();
+            handler.Close();
             try { context.UnbindService(connection); }
             catch (ArgumentException) { }
             handler.RemoveCallbacksAndMessages(null);
@@ -125,11 +132,14 @@ internal static class AndroidProbeServiceBridge
 
     private sealed class Connection(TaskCompletionSource<ServerProbeResult> result) : Java.Lang.Object, IServiceConnection, IBinderDeathRecipient
     {
+        private volatile bool closed;
+        internal void Close() => closed = true;
         public TaskCompletionSource<IBinder> Binder { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void OnServiceConnected(ComponentName? name, IBinder? service)
         {
+            if (closed) return;
             if (service is null) OnNullBinding(name);
             else
             {
@@ -140,11 +150,12 @@ internal static class AndroidProbeServiceBridge
 
         public void OnServiceDisconnected(ComponentName? name) => LostService();
         public void OnBindingDied(ComponentName? name) => LostService();
-        public void OnNullBinding(ComponentName? name) => Binder.TrySetException(Unavailable());
+        public void OnNullBinding(ComponentName? name) { if (!closed) Binder.TrySetException(Unavailable()); }
         public void BinderDied() => LostService();
 
         private void LostService()
         {
+            if (closed) return;
             Exited.TrySetResult();
             if (!Binder.TrySetException(ServiceStopped()))
                 _ = AndroidProbeConcurrency.FailAfterPendingReplyAsync(result, ServiceStopped(), Task.Delay(150));
@@ -153,11 +164,14 @@ internal static class AndroidProbeServiceBridge
 
     private sealed class ReplyHandler() : Handler(Looper.MainLooper!)
     {
+        private volatile bool closed;
+        internal void Close() => closed = true;
         public TaskCompletionSource<ServerProbeResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<int> ProcessId { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public override void HandleMessage(Message message)
         {
+            if (closed) return;
             if (message.What == Ready) { ProcessId.TrySetResult(message.Arg1); return; }
             if (message.What != Result) return;
             try
