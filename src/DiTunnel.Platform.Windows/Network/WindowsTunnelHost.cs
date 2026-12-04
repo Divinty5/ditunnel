@@ -48,10 +48,11 @@ internal sealed class WindowsTunnelHost : IDisposable
     internal Task WaitForExitAsync() => completion;
     internal ProbeHandshakeDiagnostics? Handshake => amnezia is { ProcessId: > 0 } core
         ? DesktopAwgDiagnostics.Read(Path.Combine(DirectoryPath, "amneziawg.ready"), core.ProcessId) : null;
-    internal async Task WaitHandshakeAsync(CancellationToken token)
+    internal async Task<ProbeHandshakeDiagnostics?> WaitHandshakeAsync(CancellationToken token)
     {
         if (amnezia is { ProcessId: > 0 } core)
-            await DesktopAwgDiagnostics.WaitAsync(Path.Combine(DirectoryPath, "amneziawg.ready"), core.ProcessId, () => !core.HasExited, "Windows", token);
+            return await DesktopAwgDiagnostics.WaitAsync(Path.Combine(DirectoryPath, "amneziawg.ready"), core.ProcessId, () => !core.HasExited, "Windows", token);
+        return null;
     }
     internal async Task<ServerProbeResult> ProbeActiveAsync(CancellationToken token)
     {

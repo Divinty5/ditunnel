@@ -63,10 +63,11 @@ public sealed class WindowsServerProbe : IServerProbe
             timeout.CancelAfter(probeBudget);
             await using var awgRuntime = awg is null ? null : await WindowsAmneziaWgRuntime.StartAsync(awg, address.ToString(), directory, bypass.SourceAddress, timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
-            if (awgRuntime is not null) { stage = "Handshake AWG"; await awgRuntime.WaitHandshakeAsync(timeout.Token); }
+            ProbeHandshakeDiagnostics? handshake = null;
+            if (awgRuntime is not null) { stage = "Handshake AWG"; handshake = await awgRuntime.WaitHandshakeAsync(timeout.Token); }
             stage = "Xray";
             var milliseconds = await XrayServerProbe.ProbeAsync(awgRuntime?.Proxy ?? configuration, address, WindowsRuntime.Find(), timeout.Token, useHttps, bypass.SourceAddress, tcpOnly, probeBudget);
-            return Complete(DesktopAwgDiagnostics.Attach(milliseconds, awgRuntime?.Handshake));
+            return Complete(DesktopAwgDiagnostics.Attach(milliseconds, awgRuntime?.Handshake, handshake));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception error) { return ProbePolicy.Failure(error, stage, method, watch.Elapsed.TotalMilliseconds, "Windows"); }

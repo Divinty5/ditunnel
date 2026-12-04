@@ -36,6 +36,13 @@ public static class DesktopAwgDiagnostics
         var result = ProbePolicy.Failure(new TimeoutException(), "Handshake AWG", "HTTPS", watch.Elapsed.TotalMilliseconds, platform);
         throw new ProbeFailureException("Handshake AWG", "Timeout") { Diagnostics = result.Diagnostics! with { AwgHandshake = state is null ? new(false, watch.Elapsed.TotalMilliseconds) : state with { Milliseconds = watch.Elapsed.TotalMilliseconds } } };
     }
-    public static ServerProbeResult Attach(ServerProbeResult result, ProbeHandshakeDiagnostics? handshake) =>
-        result.Diagnostics is { } diagnostic ? result with { Diagnostics = diagnostic with { AwgHandshake = handshake } } : result;
+    // The fallback belongs to this same live helper and operation, never a previous
+    // profile/session. A later unreadable sidecar must not erase the proof returned
+    // by WaitAsync. Keep current HTTP/TLS outcomes and newer counters unchanged.
+    public static ServerProbeResult Attach(ServerProbeResult result, ProbeHandshakeDiagnostics? handshake,
+        ProbeHandshakeDiagnostics? confirmedAtStart = null) =>
+        result.Diagnostics is { } diagnostic ? result with
+        {
+            Diagnostics = diagnostic with { AwgHandshake = handshake ?? diagnostic.AwgHandshake ?? confirmedAtStart }
+        } : result;
 }

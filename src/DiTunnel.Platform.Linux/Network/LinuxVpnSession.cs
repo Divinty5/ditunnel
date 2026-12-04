@@ -154,12 +154,13 @@ public sealed class LinuxVpnSession(string runtimeDirectory, string stateDirecto
 
     public async Task<ServerProbeResult> ProbeActiveTunnelAsync(CancellationToken token)
     {
-        if (bridge is not null) await bridge.WaitHandshakeAsync(token).ConfigureAwait(false);
+        var active = bridge;
+        var handshake = active is null ? null : await active.WaitHandshakeAsync(token).ConfigureAwait(false);
         if (routes is not { } lease || probeTunnel is not { } probe)
             return ProbePolicy.ActiveTunnelDeferred("Linux");
         try { await lease.VerifyLinkAsync(token).ConfigureAwait(false); }
         catch (Exception) when (!token.IsCancellationRequested) { return ProbePolicy.ActiveTunnelDeferred("Linux"); }
-        return DesktopAwgDiagnostics.Attach(await probe(token).ConfigureAwait(false), bridge?.Handshake);
+        return DesktopAwgDiagnostics.Attach(await probe(token).ConfigureAwait(false), active?.Handshake, handshake);
     }
 
     private static void BindTunnelSocket(Socket socket, string name)

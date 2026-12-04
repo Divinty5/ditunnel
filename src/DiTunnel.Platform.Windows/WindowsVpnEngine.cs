@@ -246,8 +246,8 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                 protection = protection with { DirectProxyApplicationPath = runtime };
             monitor = MonitorAsync(host, ready, protection, killSwitchReadyPath, policy.Mode == SplitTunnelMode.BypassSelected);
             await ready.Task.WaitAsync(timeout.Token);
-            await host.WaitHandshakeAsync(timeout.Token);
-            var verified = await host.ProbeActiveAsync(timeout.Token);
+            var handshake = await host.WaitHandshakeAsync(timeout.Token);
+            var verified = DesktopAwgDiagnostics.Attach(await host.ProbeActiveAsync(timeout.Token), null, handshake);
             if (!verified.IsDeferred) ConnectionAttempts.RequireVerified(verified);
             verified = attemptHistory?.Record(verified, connectionAttempt) ?? verified;
             delayMilliseconds = verified.Milliseconds;

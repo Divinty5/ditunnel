@@ -51,7 +51,8 @@ public sealed class LinuxRuntimeServerProbe(string runtimeDirectory, string stat
             // Linux AWG supports both transport families; IPv6 sockets are explicit.
             if (awg is not null) stage = "AmneziaWG";
             await using var bridge = awg is null ? null : await StartAwgAsync(awg, address, directory, timeout.Token, transportMark).ConfigureAwait(false);
-            if (bridge is not null) { stage = "Handshake AWG"; await bridge.WaitHandshakeAsync(timeout.Token).ConfigureAwait(false); }
+            ProbeHandshakeDiagnostics? handshake = null;
+            if (bridge is not null) { stage = "Handshake AWG"; handshake = await bridge.WaitHandshakeAsync(timeout.Token).ConfigureAwait(false); }
             stage = "Xray";
             var xray = VerifyRuntime("xray");
             configuration = bridge?.Proxy ?? converted!;
@@ -68,7 +69,7 @@ public sealed class LinuxRuntimeServerProbe(string runtimeDirectory, string stat
             var milliseconds = await XrayServerProbe.ProbeAsync(configuration, address, xray, timeout.Token,
                 useHttps: mode == ServerProbeMode.Https, tcpOnly: awg is not null && mode == ServerProbeMode.Fast, probeTimeout: budget,
                 processLifetimeFactory: static process => new LinuxProcessLifetime(process), platform: "Linux").ConfigureAwait(false);
-            var complete = DesktopAwgDiagnostics.Attach(milliseconds, bridge?.Handshake);
+            var complete = DesktopAwgDiagnostics.Attach(milliseconds, bridge?.Handshake, handshake);
             return complete.Diagnostics is { } diagnostic ? complete with { Diagnostics = diagnostic with { DurationMilliseconds = watch.Elapsed.TotalMilliseconds } } : complete;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
