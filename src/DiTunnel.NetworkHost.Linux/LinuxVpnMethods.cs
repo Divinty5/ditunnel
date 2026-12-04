@@ -23,6 +23,14 @@ internal sealed class LinuxVpnMethods(LinuxVpnCoordinator coordinator, LinuxProb
             catch { Invalid(context); }
             return true;
         }
+        if (request.MemberAsString == "GetStatusDetails" && request.SignatureAsString == "")
+        {
+            using var writer = context.CreateReplyWriter("sb");
+            writer.WriteString(JsonSerializer.Serialize(coordinator.StatusFor(sender), DiTunnelJsonContext.Default.VpnStatus));
+            writer.WriteBool(coordinator.ProtectionActive);
+            context.Reply(writer.CreateMessage());
+            return true;
+        }
         if (request.MemberAsString == "GetStatus" && request.SignatureAsString == "")
         {
             var status = coordinator.StatusFor(sender);

@@ -60,9 +60,9 @@ internal static partial class Program
             }
             using var operations = new SemaphoreSlim(1, 1);
             var endpoints = new LinuxEndpointResolver();
-            await using var coordinator = new LinuxProbeCoordinator(new LinuxRuntimeServerProbe(runtimeDirectory, stateDirectory, canConnect ? LinuxRouteLease.Mark : 0,
-                canConnect ? commands : null, operations, endpoints));
             await using var vpn = new LinuxVpnCoordinator(() => new LinuxVpnSession(runtimeDirectory, stateDirectory, commands, endpoints));
+            await using var coordinator = new LinuxProbeCoordinator(new LinuxRuntimeServerProbe(runtimeDirectory, stateDirectory, canConnect ? LinuxRouteLease.Mark : 0,
+                canConnect ? commands : null, operations, endpoints), vpn.TryProbeActiveProfileAsync);
             if (recoveryFailed) vpn.RecordRecoveryFailure();
             if (retainedProtection) vpn.RecordRetainedProtection();
             var authorization = new LinuxProbeAuthorization(connection, development ? geteuid() : null);

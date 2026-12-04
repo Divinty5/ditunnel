@@ -107,6 +107,20 @@ public sealed class LinuxProbeCoordinatorTests
         await Assert.ThrowsAsync<ObjectDisposedException>(() => host.ProbeAsync(":1.1", Guid.NewGuid(), Profile, ServerProbeMode.Fast, default));
     }
 
+    [Fact]
+    public async Task ActiveHelperIsConsultedOnlyAfterAuthorizationAndSkipsColdBackend()
+    {
+        var backend = new BlockingProbe();
+        var warmCalls = 0;
+        await using var host = new LinuxProbeCoordinator(backend, (sender, _, _, _) => { Assert.Equal(":1.1", sender); warmCalls++; return Task.FromResult<ServerProbeResult?>(ProbePolicy.Success(333, "HTTPS", "HTTPS", true, platform: "Linux")); });
+        await host.ProbeAsync(":1.1", Guid.NewGuid(), Profile, ServerProbeMode.Https, default, _ => Task.FromResult(false));
+        Assert.Equal(0, warmCalls);
+        var result = await host.ProbeAsync(":1.1", Guid.NewGuid(), Profile, ServerProbeMode.Https, default, _ => Task.FromResult(true));
+        Assert.Equal(333, result.Milliseconds);
+        Assert.Equal(1, warmCalls);
+        Assert.Equal(0, backend.Calls);
+    }
+
     private sealed class BlockingProbe : IServerProbe
     {
         public int Calls;

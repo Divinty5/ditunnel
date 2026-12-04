@@ -48,6 +48,8 @@ public sealed partial class MainViewModel
     }
     private void ApplyProbeResult(ServerItemViewModel server, ServerProbeResult result)
     {
+        if (!OperatingSystem.IsAndroid() && result.Diagnostics is { } diagnostic)
+            AppDiagnosticEvents.Record(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.ProbeFinished, diagnostic.ErrorType, Stage: diagnostic.Stage));
         var visible = probeHistory.RecordProfileResult(server, result);
         if (ConnectionState == VpnConnectionState.Connected && activeProfile is { } active && SameProfile(visible.Profile, active.Profile) && !tunnelMonitor.MeasuresTunnel &&
             Platform.ReleaseTarget != ReleaseTarget.AndroidArm64)

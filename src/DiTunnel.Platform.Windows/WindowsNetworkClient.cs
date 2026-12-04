@@ -121,10 +121,21 @@ public sealed class WindowsNetworkClient(Func<SplitTunnelPolicy> split, Func<Con
             // Wait for cancellation acknowledgement, including rollback, before the UI starts another operation.
             var reply = await completion.Task;
             token.ThrowIfCancellationRequested();
-            if (reply.Error is not null) throw new InvalidOperationException(reply.Error);
+            ThrowReplyError(reply);
             return reply;
         }
         finally { pending.TryRemove(id, out _); }
+    }
+
+    internal static void ThrowReplyError(NetworkReply reply)
+    {
+        if (reply.Error is null) return;
+        // A rejected switch can leave the old tunnel connected. Only the reply's
+        // current failure (or an error-state status) belongs to this operation.
+        var result = reply.Probe ?? (reply.Status?.State == VpnConnectionState.Error ? reply.Status.Probe : null);
+        if (result?.Diagnostics is { ProfileConfirmed: false } diagnostic)
+            throw new ProbeFailureException(diagnostic.Stage, diagnostic.ErrorType, reply.Error) { Diagnostics = diagnostic };
+        throw new InvalidOperationException(reply.Error);
     }
 
     private async Task CancelRequestAsync(long id)

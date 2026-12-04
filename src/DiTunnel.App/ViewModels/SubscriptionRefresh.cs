@@ -1,4 +1,5 @@
 using DiTunnel.Core.Profiles;
+using DiTunnel.Core.Connection;
 
 namespace DiTunnel.App.ViewModels;
 
@@ -32,7 +33,7 @@ internal static class SubscriptionRefresh
                 return new(source, replacement, null);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception error) { return new(source, [], error); }
+            catch (Exception error) { AppDiagnosticEvents.Failure("Refresh", error); return new(source, [], error); }
             finally { concurrency.Release(); }
         }
     }
@@ -73,7 +74,7 @@ internal static class SubscriptionRefresh
             current.EmptySubscriptions.Where(source => !replacedSources.Contains(source.SourceId)).ToArray());
         cancellationToken.ThrowIfCancellationRequested();
         try { catalog.Save(library); }
-        catch { return false; }
+        catch (Exception error) { AppDiagnosticEvents.Failure("Storage", error); return false; }
         return true;
     }
 }

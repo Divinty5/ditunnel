@@ -294,7 +294,7 @@ internal static class SettingsPage
             if (App.ReadPreviousExitReport is { } readExitReport)
             {
                 BeginSection("Диагностика");
-                panel.Children.Add(AsyncButton("Скопировать отчёт о завершении", async () =>
+                panel.Children.Add(AsyncButton("⧉ Отчёт об ошибках", async () =>
                 {
                     try
                     {
@@ -302,7 +302,7 @@ internal static class SettingsPage
                         var clipboard = TopLevel.GetTopLevel(owner)?.Clipboard;
                         if (clipboard is null) { status.Text = L.T("Не удалось скопировать отчёт."); return; }
                         await clipboard.SetTextAsync(L.T(report));
-                        status.Text = L.T("Отчёт о завершении скопирован.");
+                        status.Text = L.T("Отчёт об ошибках скопирован.");
                     }
                     catch { status.Text = L.T("Не удалось скопировать отчёт."); }
                 }));
@@ -330,7 +330,7 @@ internal static class SettingsPage
             openLogs.Margin = new Thickness(0, 0, 8, 6); serviceActions.Children.Add(openLogs);
             if (!OperatingSystem.IsAndroid())
             {
-                BeginSection("Диагностика");
+                if (App.ReadPreviousExitReport is null) BeginSection("Диагностика");
                 panel.Children.Add(serviceActions);
                 if (vm.CanRestoreNetwork)
                     panel.Children.Add(AsyncButton("Восстановить доступ к сети", async () =>
@@ -343,7 +343,7 @@ internal static class SettingsPage
                         }
                         catch { status.Text = L.T("Не удалось восстановить сеть. Повторите с правами администратора."); }
                     }));
-                panel.Children.Add(Label("Экспорт содержит только события сети, без подписок и ключей."));
+                panel.Children.Add(Label("Экспорт содержит отчёт об ошибках и события сети, без подписок, ключей и конфигураций."));
             }
             BeginSection("Обновления");
             var automaticUpdates = new CheckBox { Content = L.T("Автоматически скачивать и устанавливать обновления"), IsChecked = UserSettings.Current.InstallUpdatesAutomatically };

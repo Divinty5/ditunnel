@@ -26,14 +26,9 @@ internal static class Program
         try { RunApplication(args); }
         catch (Exception error)
         {
+            DiTunnel.Core.Connection.AppDiagnosticEvents.Failure("UI", error);
             Environment.ExitCode = 1;
-            try
-            {
-                Directory.CreateDirectory(App.UserSettings.DataDirectory);
-                File.WriteAllText(Path.Combine(App.UserSettings.DataDirectory,
-                    "Di-Tunnel-Startup-Error.txt"), error.ToString());
-            }
-            catch { }
+
         }
     }
 
@@ -46,6 +41,8 @@ internal static class Program
             if (!args.Contains("--autostart", StringComparer.OrdinalIgnoreCase)) show.Set();
             return;
         }
+        using var errors = new App.DesktopErrorJournal("Windows");
+        App.App.ReadPreviousExitReport = errors.Report;
         using var identity = WindowsIdentity.GetCurrent();
         var security = new EventWaitHandleSecurity();
         security.AddAccessRule(new(identity.User!, EventWaitHandleRights.FullControl, AccessControlType.Allow));
@@ -81,9 +78,11 @@ internal static class Program
                 installedApplicationProvider: new Platform.Windows.WindowsInstalledApplicationProvider(),
                 directSubscriptionClient: Platform.Windows.WindowsSubscriptionNetwork.CreateClient);
         };
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        try { BuildAvaloniaApp().StartWithClassicDesktopLifetime(args); }
+        catch (Exception error) { errors.Capture(error); throw; }
         timer.Stop();
         instance.ReleaseMutex();
+        errors.Complete();
     }
 
     public static AppBuilder BuildAvaloniaApp()

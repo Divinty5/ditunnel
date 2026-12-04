@@ -16,6 +16,10 @@ internal sealed class WindowsAmneziaWgRuntime : IAsyncDisposable
         this.process = process; this.configurationPath = configurationPath; this.readyPath = readyPath; this.stderr = stderr; Proxy = proxy;
     }
 
+    internal Task<DiTunnel.Core.Connection.ProbeHandshakeDiagnostics> WaitHandshakeAsync(CancellationToken token) =>
+        DesktopAwgDiagnostics.WaitAsync(readyPath, process.Id, () => !process.HasExited, "Windows", token);
+    internal DiTunnel.Core.Connection.ProbeHandshakeDiagnostics? Handshake => DesktopAwgDiagnostics.Read(readyPath, process.Id);
+
     internal static string Find()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Runtime", "AmneziaWG", "ditunnel-awg.exe");
@@ -92,7 +96,7 @@ internal sealed class WindowsAmneziaWgRuntime : IAsyncDisposable
 
     private static void DeleteSessionFiles(string configuration, string ready)
     {
-        foreach (var path in new[] { configuration, ready, ready + ".tmp" }) if (File.Exists(path)) File.Delete(path);
+        foreach (var path in new[] { configuration, ready, ready + ".tmp", ready + ".status", ready + ".status.tmp" }) if (File.Exists(path)) File.Delete(path);
     }
 
     public async ValueTask DisposeAsync()

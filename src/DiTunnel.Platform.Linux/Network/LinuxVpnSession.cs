@@ -18,6 +18,8 @@ public interface ILinuxVpnSession : IAsyncDisposable
     Task StartAsync(ImportedProfile profile, LinuxVpnPolicy policy, CancellationToken token) => StartAsync(profile, token);
     Task ReleaseProtectionAsync() => Task.CompletedTask;
     Task PrepareAsync(ImportedProfile profile, LinuxVpnPolicy policy, CancellationToken token) => Task.CompletedTask;
+    Task<ServerProbeResult?> ProbeProfileAsync(ServerProbeMode mode, CancellationToken token) => Task.FromResult<ServerProbeResult?>(null);
+    Task<ServerProbeResult> VerifyStartupAsync(CancellationToken token) => Task.FromResult(ProbePolicy.ActiveTunnelDeferred("Linux"));
     Task<ServerProbeResult> ProbeActiveTunnelAsync(CancellationToken token) =>
         Task.FromResult(ProbePolicy.ActiveTunnelDeferred("Linux"));
 }
@@ -109,7 +111,10 @@ public sealed class LinuxVpnSession(string runtimeDirectory, string stateDirecto
         xray = new(new XrayOptions { ExecutablePath = executable, WorkingDirectory = runtimeDirectory,
             ValidateConfigurationBeforeStart = false, ProcessLifetimeFactory = static process => new LinuxProcessLifetime(process) });
         // Xray's '-test' opens TUN; never run it as a read-only validation.
-        await xray.StartAsync(path, token).ConfigureAwait(false);
+        var reason = XrayStartupReason.Unknown;
+        xray.LogReceived += entry => { var value = XrayStartupFailure.Classify(entry.Message); if (value != XrayStartupReason.Unknown) reason = value; };
+        try { await xray.StartAsync(path, token).ConfigureAwait(false); }
+        catch (Exception) when (!token.IsCancellationRequested && reason != XrayStartupReason.Unknown) { throw new XrayStartupException(reason); }
         StartupStage = "TUN";
         await routes.ClaimLinkAsync(token).ConfigureAwait(false);
         StartupStage = "Маршруты и DNS";
@@ -131,13 +136,30 @@ public sealed class LinuxVpnSession(string runtimeDirectory, string stateDirecto
             target => !target.Equals(address), socket => BindTunnelSocket(socket, name), cancellation);
     }
 
+    public async Task<ServerProbeResult?> ProbeProfileAsync(ServerProbeMode mode, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var active = bridge;
+        if (active is null) return null;
+        var handshake = active.Handshake;
+        var runtime = new LinuxRuntimeServerProbe(runtimeDirectory, stateDirectory).VerifyRuntime("xray");
+        var result = await XrayServerProbe.ProbeAsync(active.Proxy, IPAddress.Loopback, runtime, token,
+            useHttps: mode == ServerProbeMode.Https, tcpOnly: mode == ServerProbeMode.Fast,
+            processLifetimeFactory: static process => new LinuxProcessLifetime(process), platform: "Linux").ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return DesktopAwgDiagnostics.Attach(result, handshake);
+    }
+
+    public Task<ServerProbeResult> VerifyStartupAsync(CancellationToken token) => ProbeActiveTunnelAsync(token);
+
     public async Task<ServerProbeResult> ProbeActiveTunnelAsync(CancellationToken token)
     {
+        if (bridge is not null) await bridge.WaitHandshakeAsync(token).ConfigureAwait(false);
         if (routes is not { } lease || probeTunnel is not { } probe)
             return ProbePolicy.ActiveTunnelDeferred("Linux");
         try { await lease.VerifyLinkAsync(token).ConfigureAwait(false); }
         catch (Exception) when (!token.IsCancellationRequested) { return ProbePolicy.ActiveTunnelDeferred("Linux"); }
-        return await probe(token).ConfigureAwait(false);
+        return DesktopAwgDiagnostics.Attach(await probe(token).ConfigureAwait(false), bridge?.Handshake);
     }
 
     private static void BindTunnelSocket(Socket socket, string name)

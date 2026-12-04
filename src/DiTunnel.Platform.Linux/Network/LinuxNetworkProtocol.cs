@@ -6,7 +6,7 @@ namespace DiTunnel.Platform.Linux.Network;
 
 public static class LinuxNetworkProtocol
 {
-    public const uint Version = 3;
+    public const uint Version = 4;
     public const string Service = "org.divinty5.DiTunnel.Network1";
     public const string Path = "/org/divinty5/DiTunnel/Network1";
     public const string Interface = Service;
@@ -14,7 +14,7 @@ public static class LinuxNetworkProtocol
     public const string ConnectAction = "org.divinty5.ditunnel.connect";
     public const string RecoverAction = "org.divinty5.ditunnel.recover";
     public const int MaximumProfileBytes = 2 * 1024 * 1024;
-    public static TimeSpan ProbeTimeout => TimeSpan.FromSeconds(20);
+    public static TimeSpan ProbeTimeout => TimeSpan.FromSeconds(75);
 
     public static ImportedProfile ParseProfile(uint version, string content, uint mode)
     {

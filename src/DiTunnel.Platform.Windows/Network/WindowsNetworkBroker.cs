@@ -115,7 +115,9 @@ public static class WindowsNetworkBroker
             {
                 var message = error is OperationCanceledException ? "Операция отменена." :
                     error is InvalidOperationException or FormatException or NotSupportedException or TimeoutException ? error.Message : "Сбой сетевого модуля Windows.";
-                await SendAsync(new(request.Id, engine.Status, engine.IsNetworkProtectionActive, Error: message));
+                var current = error is ProbeFailureException { Diagnostics: { } diagnostic }
+                    ? new ServerProbeResult(null, ProbePolicy.ShortFailure(diagnostic.ErrorType, diagnostic.Stage), Diagnostics: diagnostic) : null;
+                await SendAsync(new(request.Id, engine.Status, engine.IsNetworkProtectionActive, current, Error: message));
             }
             finally
             {

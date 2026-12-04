@@ -5,7 +5,7 @@ namespace DiTunnel.Platform.Linux.Network;
 
 // One lease per bus connection, with a global bound. Cancellation is acknowledged
 // only after the backend has disposed its runtime and private configuration.
-public sealed class LinuxProbeCoordinator(IServerProbe backend) : IAsyncDisposable
+public sealed class LinuxProbeCoordinator(IServerProbe backend, Func<string, ImportedProfile, ServerProbeMode, CancellationToken, Task<ServerProbeResult?>>? activeProbe = null) : IAsyncDisposable
 {
     private readonly object gate = new();
     private readonly Dictionary<(string Sender, Guid Id), Lease> leases = [];
@@ -38,7 +38,8 @@ public sealed class LinuxProbeCoordinator(IServerProbe backend) : IAsyncDisposab
             if (authorize is not null && !await authorize(lease.Cancellation.Token).ConfigureAwait(false))
                 return new(null, "Проверка серверов не разрешена для этой сессии.");
             lease.Cancellation.Token.ThrowIfCancellationRequested();
-            return await backend.ProbeAsync(profile, lease.Cancellation.Token, mode).ConfigureAwait(false);
+            var current = activeProbe is null ? null : await activeProbe(sender, profile, mode, lease.Cancellation.Token).ConfigureAwait(false);
+            return current ?? await backend.ProbeAsync(profile, lease.Cancellation.Token, mode).ConfigureAwait(false);
         }
         finally
         {

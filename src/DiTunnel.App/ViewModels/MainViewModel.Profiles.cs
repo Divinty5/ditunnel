@@ -254,12 +254,12 @@ public sealed partial class MainViewModel
                 : $"Добавлено серверов: {added}.";
             ImportText = ""; ImportName = ""; IsImportOpen = false;
         }
-        catch (FormatException e) { ImportMessage = e.Message; }
+        catch (FormatException e) { AppDiagnosticEvents.Failure("Import", e); ImportMessage = e.Message; }
         catch (HttpRequestException error) when (ProbePolicy.Classify(error) == "Tls")
-        { ImportMessage = "Не удалось импортировать: сертификат подписки не прошёл проверку. Проверьте срок действия сертификата и адрес сервера."; }
-        catch (HttpRequestException) { ImportMessage = "Не удалось импортировать. Проверьте адрес и доступность подписки."; }
-        catch (OperationCanceledException) { ImportMessage = "Не удалось импортировать: сервер не ответил вовремя."; }
-        catch { ImportMessage = "Не удалось импортировать или сохранить профили. Существующие профили сохранены."; }
+        { AppDiagnosticEvents.Failure("Import", error); ImportMessage = "Не удалось импортировать: сертификат подписки не прошёл проверку. Проверьте срок действия сертификата и адрес сервера."; }
+        catch (HttpRequestException error) { AppDiagnosticEvents.Failure("Import", error); ImportMessage = "Не удалось импортировать. Проверьте адрес и доступность подписки."; }
+        catch (OperationCanceledException error) { AppDiagnosticEvents.Failure("Import", error, lifetimeCancellation.IsCancellationRequested); ImportMessage = "Не удалось импортировать: сервер не ответил вовремя."; }
+        catch (Exception error) { AppDiagnosticEvents.Failure("Import", error); ImportMessage = "Не удалось импортировать или сохранить профили. Существующие профили сохранены."; }
         finally { IsBusy = false; }
     }
 

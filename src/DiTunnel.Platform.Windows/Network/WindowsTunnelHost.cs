@@ -46,6 +46,13 @@ internal sealed class WindowsTunnelHost : IDisposable
 
     internal async Task<string?> ReadLineAsync() => await events.Reader.WaitToReadAsync() ? await events.Reader.ReadAsync() : null;
     internal Task WaitForExitAsync() => completion;
+    internal ProbeHandshakeDiagnostics? Handshake => amnezia is { ProcessId: > 0 } core
+        ? DesktopAwgDiagnostics.Read(Path.Combine(DirectoryPath, "amneziawg.ready"), core.ProcessId) : null;
+    internal async Task WaitHandshakeAsync(CancellationToken token)
+    {
+        if (amnezia is { ProcessId: > 0 } core)
+            await DesktopAwgDiagnostics.WaitAsync(Path.Combine(DirectoryPath, "amneziawg.ready"), core.ProcessId, () => !core.HasExited, "Windows", token);
+    }
     internal async Task<ServerProbeResult> ProbeActiveAsync(CancellationToken token)
     {
         if (Interlocked.Exchange(ref probing, 1) != 0) return ProbePolicy.ActiveTunnelDeferred("Windows");
@@ -54,9 +61,10 @@ internal sealed class WindowsTunnelHost : IDisposable
             using var check = CancellationTokenSource.CreateLinkedTokenSource(token, stopping.Token);
             var split = new SplitTunnelPolicy(options.SplitMode, options.SplitDomains, options.SplitProcesses ?? []);
             var forced = options.AmneziaRuntime is not null || options.SplitMode == SplitTunnelMode.ProxySelected ? options.DnsServers : [];
-            return await DesktopTunnelProbe.CheckAsync("Windows", split, options.SupportsIpv4, options.SupportsIpv6,
+            var result = await DesktopTunnelProbe.CheckAsync("Windows", split, options.SupportsIpv4, options.SupportsIpv6,
                 forced, address => !address.Equals(options.Server) && network.UsesTunnel(tunnelIndex, address),
                 socket => network.BindTunnelSocket(socket, tunnelIndex), check.Token).ConfigureAwait(false);
+            return DesktopAwgDiagnostics.Attach(result, Handshake);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
@@ -101,15 +109,24 @@ internal sealed class WindowsTunnelHost : IDisposable
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         var process = Process.Start(info) ?? throw new InvalidOperationException("Не удалось запустить ядро туннеля.");
         // Drain without retaining unbounded output or exposing profile credentials.
-        drainTasks.Add(DrainAsync(process.StandardOutput));
-        drainTasks.Add(DrainAsync(process.StandardError));
+        drainTasks.Add(DrainAsync(process.StandardOutput, path == options.Runtime));
+        drainTasks.Add(DrainAsync(process.StandardError, path == options.Runtime));
         return new TunnelCore(process);
     }
 
-    private static async Task DrainAsync(StreamReader reader)
+    private async Task DrainAsync(StreamReader reader, bool classify)
     {
         var buffer = new char[4096];
-        while (await reader.ReadAsync(buffer) > 0) { }
+        var tail = "";
+        int count;
+        while ((count = await reader.ReadAsync(buffer)) > 0)
+        {
+            if (!classify) continue;
+            var text = tail + new string(buffer, 0, count);
+            var reason = XrayStartupFailure.Classify(text);
+            if (reason != XrayStartupReason.Unknown) Emit("ERROR_XRAY_REASON_" + (int)reason);
+            tail = text.Length > 256 ? text[^256..] : text;
+        }
     }
 
     private async Task ConfigureOutboundAsync(PhysicalUplink uplink)
@@ -373,7 +390,7 @@ internal sealed class WindowsTunnelHost : IDisposable
             }
             try { await Task.WhenAll(drainTasks); } catch { }
             foreach (var path in new[] { options.Config, options.Config + ".stop", options.ProtectionReady,
-                Path.Combine(DirectoryPath, "amneziawg.json"), Path.Combine(DirectoryPath, "amneziawg.ready"), Path.Combine(DirectoryPath, "amneziawg.ready.tmp") })
+                Path.Combine(DirectoryPath, "amneziawg.json"), Path.Combine(DirectoryPath, "amneziawg.ready"), Path.Combine(DirectoryPath, "amneziawg.ready.tmp"), Path.Combine(DirectoryPath, "amneziawg.ready.status"), Path.Combine(DirectoryPath, "amneziawg.ready.status.tmp") })
                 try { if (path is not null) File.Delete(path); } catch { cleanupFailed = true; }
             try { if (endpointLease is not null) await endpointLease.DisposeAsync(); } catch { cleanupFailed = true; }
             Emit(cleanupFailed ? "ERROR_CLEANUP" : "STOPPED");

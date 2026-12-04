@@ -134,19 +134,101 @@ public sealed class LinuxVpnCoordinatorTests
     public async Task Startup_failure_also_rolls_back()
     {
         var session = new Session { FailStart = true };
-        await using var host = new LinuxVpnCoordinator(() => session);
+        await using var host = new LinuxVpnCoordinator(() => session, (_, _) => Task.CompletedTask);
         await Assert.ThrowsAsync<InvalidOperationException>(() => host.ConnectAsync(":1.1", Guid.NewGuid(), Profile, Allow));
-        Assert.Equal(1, session.Cleanups);
+        Assert.Equal(10, session.Cleanups);
         Assert.True(host.IsIdle);
-        Assert.Contains("Этап: TUN", host.Status.Message);
+        Assert.Equal(10, host.Status.Probe!.Diagnostics!.Connection!.Attempt);
+        Assert.Equal("TUN", host.Status.Probe.Diagnostics.Stage);
         Assert.DoesNotContain("synthetic private endpoint", host.Status.Message);
+    }
+
+    [Fact]
+    public async Task RetryAuthorizesOnceAwaitsCleanupAndReportsCurrentSuccess()
+    {
+        var first = new Session { FailStart = true };
+        var second = new Session();
+        var calls = 0;
+        var authorized = 0;
+        await using var host = new LinuxVpnCoordinator(() => ++calls == 1 ? first : second, (_, _) => { Assert.Equal(1, first.Cleanups); return Task.CompletedTask; });
+        var id = Guid.NewGuid();
+        await host.ConnectAsync(":1.1", id, Profile, _ => { authorized++; return Task.FromResult(true); });
+        Assert.Equal(1, authorized);
+        Assert.Equal(2, calls);
+        Assert.Equal(2, host.Status.Probe!.Diagnostics!.Connection!.Attempt);
+        Assert.Equal("None", host.Status.Probe.Diagnostics.ErrorType);
+        Assert.Contains("1. TUN: Connection", host.Status.Probe.Diagnostics.Connection.History);
+        await host.DisconnectAsync(":1.1", id);
+    }
+
+    [Fact]
+    public async Task OwnedHealthRefreshesDelayWithoutReplacingStartupAttemptReport()
+    {
+        var session = new Session { CompleteProbe = true };
+        await using var host = new LinuxVpnCoordinator(() => session, healthInterval: TimeSpan.FromMilliseconds(10));
+        var id = Guid.NewGuid();
+        await host.ConnectAsync(":1.1", id, Profile, Allow);
+        var startup = host.Status.Probe;
+        await session.Probing.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        while (host.Status.DelayMilliseconds != 222 && DateTime.UtcNow < deadline) await Task.Delay(1);
+        Assert.Equal(222, host.Status.DelayMilliseconds);
+        Assert.Same(startup, host.Status.Probe);
+        await host.DisconnectAsync(":1.1", id);
+    }
+
+    [Fact]
+    public async Task WarmAwgCheckReusesOnlyOwnersMatchingProfileWithoutNewSession()
+    {
+        var session = new Session();
+        var creates = 0;
+        await using var host = new LinuxVpnCoordinator(() => { creates++; return session; });
+        var profile = new ImportedProfile("Synthetic", AmneziaWgConfiguration.ProfileKind, "synthetic active configuration");
+        var id = Guid.NewGuid();
+        await host.ConnectAsync(":1.1", id, profile, Allow);
+        Assert.Null(await host.TryProbeActiveProfileAsync(":1.2", profile, ServerProbeMode.Https, default));
+        Assert.Null(await host.TryProbeActiveProfileAsync(":1.1", profile with { Content = "different configuration" }, ServerProbeMode.Https, default));
+        var result = await host.TryProbeActiveProfileAsync(":1.1", profile, ServerProbeMode.Https, default);
+        Assert.Equal(333, result!.Milliseconds);
+        Assert.Equal(1, creates);
+        Assert.Equal(1, session.ProfileProbes);
+        Assert.Equal(0, session.Cleanups);
+        await host.DisconnectAsync(":1.1", id);
+    }
+
+    [Fact]
+    public async Task CancellingWarmProbeWaitsForItsCleanupAndKeepsTheTunnel()
+    {
+        var session = new Session { HoldProfileProbe = true };
+        await using var vpn = new LinuxVpnCoordinator(() => session);
+        await using var probes = new LinuxProbeCoordinator(new NeverColdProbe(), vpn.TryProbeActiveProfileAsync);
+        var profile = new ImportedProfile("Synthetic", AmneziaWgConfiguration.ProfileKind, "synthetic active configuration");
+        var sessionId = Guid.NewGuid();
+        await vpn.ConnectAsync(":1.1", sessionId, profile, Allow);
+        var probeId = Guid.NewGuid();
+        var pending = probes.ProbeAsync(":1.1", probeId, profile, ServerProbeMode.Https, default);
+        await session.ProfileStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var cancel = probes.CancelAsync(":1.1", probeId);
+        await session.ProfileCleaning.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(cancel.IsCompleted);
+        session.AllowProfileCleanup.TrySetResult();
+        await cancel.WaitAsync(TimeSpan.FromSeconds(2));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        Assert.Equal(VpnConnectionState.Connected, vpn.Status.State);
+        Assert.Equal(0, session.Cleanups);
+        await vpn.DisconnectAsync(":1.1", sessionId);
+    }
+
+    private sealed class NeverColdProbe : IServerProbe
+    {
+        public Task<ServerProbeResult> ProbeAsync(ImportedProfile profile, CancellationToken cancellationToken = default, ServerProbeMode mode = ServerProbeMode.Fast) => throw new Exception("A warm probe started a cold peer");
     }
 
     private sealed class Session : ILinuxVpnSession
     {
-        public bool HoldCleanup, FailCleanup, FailStart;
+        public bool HoldCleanup, FailCleanup, FailStart, CompleteProbe, HoldProfileProbe;
         public bool Protected, Prepared;
-        public int Releases;
+        public int Releases, ProfileProbes;
         public bool IsProtectionActive => Protected;
         public Task ReleaseProtectionAsync() { Releases++; Protected = false; return Task.CompletedTask; }
         public Task PrepareAsync(ImportedProfile profile, LinuxVpnPolicy policy, CancellationToken token)
@@ -158,9 +240,22 @@ public sealed class LinuxVpnCoordinatorTests
         public async Task<ServerProbeResult> ProbeActiveTunnelAsync(CancellationToken token)
         {
             Probing.TrySetResult();
+            if (CompleteProbe) return ProbePolicy.Success(222, "HTTPS", "HTTPS", true, platform: "Linux");
             await Task.Delay(Timeout.Infinite, token);
             return ProbePolicy.ActiveTunnelDeferred("Linux");
         }
+        public TaskCompletionSource ProfileStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ProfileCleaning = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource AllowProfileCleanup = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<ServerProbeResult?> ProbeProfileAsync(ServerProbeMode mode, CancellationToken token)
+        {
+            ProfileProbes++; ProfileStarted.TrySetResult();
+            if (HoldProfileProbe)
+                try { await Task.Delay(Timeout.Infinite, token); }
+                finally { ProfileCleaning.TrySetResult(); await AllowProfileCleanup.Task; }
+            return ProbePolicy.Success(333, "HTTPS", "HTTPS", true, platform: "Linux");
+        }
+        public Task<ServerProbeResult> VerifyStartupAsync(CancellationToken token) => Task.FromResult(ProbePolicy.Success(500, "HTTPS", "HTTPS", true, platform: "Linux"));
         public Task StartAsync(ImportedProfile profile, CancellationToken token) => FailStart
             ? Task.FromException(new IOException("synthetic private endpoint")) : Task.CompletedTask;
         public Task WaitForExitAsync(CancellationToken token) => Task.Delay(Timeout.Infinite, token);

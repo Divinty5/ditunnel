@@ -30,7 +30,9 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
     private readonly SemaphoreSlim physicalNetworkAvailable = new(0, 1);
     private int? physicalInterfaceIndex;
     private int exhaustedRecoveryArmed;
-    private int reconnectFailures;
+    private bool connectionAttemptRunning;
+    private ConnectionAttemptHistory? attemptHistory;
+    private int connectionAttempt;
     public VpnStatus Status { get; private set; } = VpnStatus.Disconnected;
     public event EventHandler<VpnStatus>? StatusChanged;
     public WindowsVpnEngine(Func<SplitTunnelPolicy>? splitTunnelPolicy = null, Func<ConnectionPolicy>? connectionPolicy = null, WindowsKillSwitchController? killSwitch = null, Func<bool>? blockAds = null, Func<bool>? strictAdBlocking = null)
@@ -74,7 +76,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             var proxy = AmneziaWgProfileConverter.Convert(profile).CreateProxyConfiguration(port,
                 config.RootElement.GetProperty("username").GetString()!, config.RootElement.GetProperty("password").GetString()!);
             leased = true;
-            return new(proxy, gate);
+            return new(proxy, gate, host.Handshake);
         }
         catch (Exception error) when (error is IOException or System.Text.Json.JsonException or FormatException)
         {
@@ -83,9 +85,10 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         finally { if (!leased) gate.Release(); }
     }
 
-    internal sealed class ActiveAmneziaProbe(XrayProfileConfiguration proxy, SemaphoreSlim gate) : IAsyncDisposable
+    internal sealed class ActiveAmneziaProbe(XrayProfileConfiguration proxy, SemaphoreSlim gate, ProbeHandshakeDiagnostics? handshake) : IAsyncDisposable
     {
         internal XrayProfileConfiguration Proxy { get; } = proxy;
+        internal ProbeHandshakeDiagnostics? Handshake { get; } = handshake;
         private int disposed;
         public ValueTask DisposeAsync()
         {
@@ -97,18 +100,18 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
     public async Task ConnectAsync(ImportedProfile profile, CancellationToken cancellationToken = default)
     {
         SubscriptionAccess.EnsureAvailable(profile);
-        await ValidateProfileAsync(profile, cancellationToken);
+        await ValidateOperationAsync(profile, cancellationToken);
         CancelReconnect();
         reconnectProfile = profile;
         var preserveProtection = connectionPolicy().Normalize().KillSwitchEnabled && IsNetworkProtectionActive;
-        await ConnectCoreAsync(profile, cancellationToken, preserveProtection,
+        await ConnectWithAttemptsAsync(profile, cancellationToken, preserveProtection,
             preserveProtection ? reconnectServerAddress : null);
     }
 
     public async Task SwitchAsync(ImportedProfile profile, CancellationToken cancellationToken = default)
     {
         SubscriptionAccess.EnsureAvailable(profile);
-        await ValidateProfileAsync(profile, cancellationToken);
+        await ValidateOperationAsync(profile, cancellationToken);
         if (!connectionPolicy().Normalize().KillSwitchEnabled || host is null || !IsNetworkProtectionActive)
         {
             await DisconnectAsync(cancellationToken);
@@ -149,13 +152,43 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         reconnectServerAddress = transitionAddress;
         // A failed replacement must preserve already armed protection. Explicit
         // Disconnect (including the UI cancel command) owns filter removal.
-        await ConnectCoreAsync(profile, cancellationToken, preserveKillSwitch: true, transitionAddress);
+        await ConnectWithAttemptsAsync(profile, cancellationToken, preserveKillSwitch: true, transitionAddress);
+    }
+
+    private async Task ConnectWithAttemptsAsync(ImportedProfile profile, CancellationToken token, bool preserveKillSwitch, IPAddress? knownServerAddress = null)
+    {
+        using var intent = CancellationTokenSource.CreateLinkedTokenSource(token, reconnectCancellation.Token);
+        var history = new ConnectionAttemptHistory();
+        connectionAttemptRunning = true;
+        attemptHistory = history;
+        try
+        {
+            await ConnectionAttempts.RunAsync(async (attempt, cancellation) =>
+            {
+                connectionAttempt = attempt;
+                await ConnectCoreAsync(profile, cancellation, preserveKillSwitch || IsNetworkProtectionActive, knownServerAddress);
+            }, async (schedule, error, cancellation) =>
+            {
+                Publish(VpnConnectionState.Connecting, $"Подключаем VPN, попытка {schedule.Attempt} из 10…");
+                await WaitForPhysicalNetworkAsync(cancellation);
+                if (schedule.Attempt > 1) await Task.Delay(schedule.Delay, cancellation);
+            }, intent.Token);
+        }
+        catch (Exception error) when (!intent.IsCancellationRequested)
+        {
+            var result = error is ProbeFailureException { Diagnostics: { } d }
+                ? new ServerProbeResult(null, ProbePolicy.ShortFailure(d.ErrorType, d.Stage), Diagnostics: d)
+                : history.Record(ProbePolicy.Failure(error, "Служба VPN", "Запуск VPN", 0, "Windows"), Math.Max(1, connectionAttempt));
+            Publish(VpnConnectionState.Error, error is ConnectionAttemptsExhaustedException ? error.Message : result.Message, result);
+            throw;
+        }
+        finally { connectionAttemptRunning = false; attemptHistory = null; }
     }
 
     private async Task ConnectCoreAsync(ImportedProfile profile, CancellationToken cancellationToken, bool preserveKillSwitch, IPAddress? knownServerAddress = null, bool recoveryAttempt = false)
     {
         await gate.WaitAsync(cancellationToken);
-        Stopwatch? probeWatch = null;
+        var attemptWatch = Stopwatch.StartNew();
         try
         {
             if (host is { HasExited: true }) await StopCoreAsync();
@@ -180,19 +213,10 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             sessionDirectory = WindowsRuntime.CreateSession();
             var configPath = Path.Combine(sessionDirectory, "config.json");
             var killSwitchReadyPath = Path.Combine(sessionDirectory, "kill-switch.ready");
-            if (preserveKillSwitch)
+            if (preserveKillSwitch || connection.KillSwitchEnabled)
                 await File.WriteAllTextAsync(Path.Combine(sessionDirectory, "preserve-kill-switch"), "READY", timeout.Token);
             var tunnelName = $"DiTunnel-{Guid.NewGuid():N}"[..17];
-            if (!preserveKillSwitch)
-            {
-                Publish(VpnConnectionState.Connecting, awg is null ? "Проверяем сервер через Xray (до 12 секунд)…" : "Проверяем сервер через AmneziaWG (до 12 секунд)…");
-                await using var bypass = awg is null ? null : await WindowsProbeRouteBypass.CreateAsync(address, sessionDirectory, timeout.Token);
-                await using var awgProbe = awg is null ? null : await WindowsAmneziaWgRuntime.StartAsync(awg, address.ToString(), sessionDirectory, bypass?.SourceAddress, timeout.Token);
-                probeWatch = Stopwatch.StartNew();
-                delayMilliseconds = await XrayServerProbe.MeasureAsync(awgProbe?.Proxy ?? configuration, address, runtime, timeout.Token, outboundSourceAddress: bypass?.SourceAddress);
-                probeWatch = null;
-            }
-            else delayMilliseconds = null;
+            delayMilliseconds = null;
             Publish(VpnConnectionState.Connecting, "Запускаем сетевой модуль Windows…");
             if (awg is not null)
             {
@@ -222,13 +246,19 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                 protection = protection with { DirectProxyApplicationPath = runtime };
             monitor = MonitorAsync(host, ready, protection, killSwitchReadyPath, policy.Mode == SplitTunnelMode.BypassSelected);
             await ready.Task.WaitAsync(timeout.Token);
+            await host.WaitHandshakeAsync(timeout.Token);
+            var verified = await host.ProbeActiveAsync(timeout.Token);
+            if (!verified.IsDeferred) ConnectionAttempts.RequireVerified(verified);
+            verified = attemptHistory?.Record(verified, connectionAttempt) ?? verified;
+            delayMilliseconds = verified.Milliseconds;
+            try { File.Delete(Path.Combine(sessionDirectory!, "preserve-kill-switch")); } catch (IOException) { }
+            Publish(VpnConnectionState.Connected, verified.Diagnostics?.ProfileConfirmed == true ? "VPN подключён." : "Туннель запущен. Проверка через туннель недоступна.", verified);
         }
         catch (Exception error)
         {
-            var result = error is ProbeFailureException check && probeWatch is not null
-                ? ProbePolicy.Failure(check, check.Stage, "HTTPS",
-                    check.Diagnostics?.DurationMilliseconds ?? probeWatch.Elapsed.TotalMilliseconds, "Windows")
-                : null;
+            var result = ProbePolicy.Failure(error, error is ProbeFailureException known ? known.Stage : "Служба VPN", "HTTPS",
+                (error as ProbeFailureException)?.Diagnostics?.DurationMilliseconds ?? attemptWatch.Elapsed.TotalMilliseconds, "Windows");
+            result = attemptHistory?.Record(result, connectionAttempt) ?? result;
             await StopCoreAsync();
             var cancelled = error is OperationCanceledException && cancellationToken.IsCancellationRequested;
             var recovering = recoveryAttempt && !cancelled;
@@ -239,6 +269,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                     : "Сеть ещё недоступна. Ожидаем следующую попытку восстановления…")
                 : result?.Message ?? (error is InvalidOperationException or NotSupportedException or FormatException or TimeoutException ? error.Message
                 : "Подключение не установлено. Проверьте профиль и доступность сервера."), result);
+            if (!cancelled) throw new ProbeFailureException(result!.Diagnostics!.Stage, result.Diagnostics.ErrorType) { Diagnostics = result.Diagnostics };
             throw;
         }
         finally { gate.Release(); }
@@ -247,6 +278,19 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
     private static XrayProfileConfiguration ConvertProfile(ImportedProfile profile) => AmneziaWgProfileConverter.IsAmneziaWg(profile)
         ? AmneziaWgProfileConverter.Convert(profile).CreateProxyConfiguration(0, "pending", "pending")
         : XrayProfileConverter.Convert(profile);
+
+    private async Task ValidateOperationAsync(ImportedProfile profile, CancellationToken token)
+    {
+        var watch = Stopwatch.StartNew();
+        try { await ValidateProfileAsync(profile, token); }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            var result = new ConnectionAttemptHistory().Record(ProbePolicy.Failure(error,
+                AmneziaWgProfileConverter.IsAmneziaWg(profile) ? "AmneziaWG" : "Профиль", "Запуск VPN", watch.Elapsed.TotalMilliseconds, "Windows"), 1);
+            if (host is null) Publish(VpnConnectionState.Error, result.Message, result);
+            throw new ProbeFailureException(result.Diagnostics!.Stage, result.Diagnostics.ErrorType, result.Message) { Diagnostics = result.Diagnostics };
+        }
+    }
 
     private static async Task ValidateProfileAsync(ImportedProfile profile, CancellationToken cancellationToken)
     {
@@ -280,6 +324,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         var connectionWatch = System.Diagnostics.Stopwatch.StartNew();
         string? line;
         string? error = null;
+        var xrayReason = XrayStartupReason.Unknown;
         var rollbackConfirmed = false;
         var probeWarning = false;
         var wasConnected = false;
@@ -289,7 +334,9 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         {
             var archive = Path.Combine(Path.GetDirectoryName(logPath)!, "logs");
             Directory.CreateDirectory(archive);
-            if (File.Exists(logPath) && new FileInfo(logPath).Length > 0)
+            foreach (var old in Directory.GetFiles(archive, "network-*.log").Select(path => new FileInfo(path)).OrderByDescending(file => file.LastWriteTimeUtc).Select((file, index) => (file, index)))
+                if (old.file.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-3) || old.index >= 30) old.file.Delete();
+            if (File.Exists(logPath) && new FileInfo(logPath).Length > 0 && File.GetLastWriteTimeUtc(logPath) >= DateTime.UtcNow.AddDays(-3))
                 File.Copy(logPath, Path.Combine(archive, $"network-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.log"));
             await File.WriteAllTextAsync(logPath, "");
         }
@@ -313,7 +360,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                 catch (Exception activationError)
                 {
                     error = $"Не удалось включить kill switch: {activationError.Message}";
-                    ready.TrySetException(new InvalidOperationException(error, activationError));
+                    ready.TrySetException(xrayReason != XrayStartupReason.Unknown ? new XrayStartupException(xrayReason) : new InvalidOperationException(error, activationError));
                     host?.RequestStop();
                 }
             }
@@ -350,6 +397,8 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                 error = "Windows не подтвердила установку DNS-правила Di-Tunnel.";
             if (line.StartsWith("ERROR_NATIVE_", StringComparison.Ordinal)) error += $" Код Windows: {line[13..]}.";
             if (line.StartsWith("ERROR_HRESULT_", StringComparison.Ordinal)) error += $" HRESULT Windows: 0x{line[14..]}.";
+            if (line.StartsWith("ERROR_XRAY_REASON_", StringComparison.Ordinal) && int.TryParse(line[18..], out var code) && Enum.IsDefined(typeof(XrayStartupReason), code))
+                xrayReason = (XrayStartupReason)code;
             if (line.StartsWith("ERROR_XRAY_EXIT_", StringComparison.Ordinal)) error = $"Xray-core завершился во время работы туннеля. Код: {line[16..]}.";
             if (line.StartsWith("ERROR_AWG_EXIT_", StringComparison.Ordinal))
             {
@@ -367,13 +416,13 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                 case "PROBE_WARNING": probeWarning = true; break;
                 case "STOPPED": rollbackConfirmed = true; break;
                 case "CONNECTED":
-                    wasConnected = true; reconnectFailures = 0;
-                    try { File.Delete(Path.Combine(sessionDirectory!, "preserve-kill-switch")); } catch (IOException) { }
+                    wasConnected = true;
+
                     var connectionReport = new ProbeDiagnostics("TCP через TUN", "TUN", probeWarning ? "Unconfirmed" : "None",
                         // A TCP acknowledgement through a local TUN stack is not
                         // authenticated application traffic through the profile.
                         connectionWatch.Elapsed.TotalMilliseconds, false, ProbePolicy.VersionFor("Windows"), Platform: "Windows");
-                    Publish(VpnConnectionState.Connected, (probeWarning ? "Туннель запущен. Проверка не пройдена." : "Туннель запущен.")
+                    Publish(VpnConnectionState.Connecting, (probeWarning ? "Туннель запущен. Проверка не пройдена." : "Туннель запущен.")
                         + "\n" + connectionReport.ToDisplayString());
                     ready.TrySetResult();
                     break;
@@ -418,13 +467,13 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                 error = $"Не удалось удалить правила kill switch: {deactivateError.Message}";
             }
         }
-        ready.TrySetException(new InvalidOperationException(error ?? "Сетевой модуль завершился до подключения."));
+        ready.TrySetException(xrayReason != XrayStartupReason.Unknown ? new XrayStartupException(xrayReason) : new InvalidOperationException(error ?? "Сетевой модуль завершился до подключения."));
         if (wasConnected && !stopping && recoveryReason != VpnRecoveryReason.None)
             Publish(VpnConnectionState.Reconnecting, error ?? "Сеть изменилась. Восстанавливаем VPN…");
         else if (error is not null || !stopping)
             Publish(VpnConnectionState.Error, error ?? "Туннель завершился. Подключитесь заново.");
         else Publish(VpnConnectionState.Disconnected, "VPN отключён. Сетевой модуль подтвердил восстановление сети.");
-        if (wasConnected && !stopping && (!cleanupFailed || recoveryReason != VpnRecoveryReason.None))
+        if (wasConnected && !stopping && !connectionAttemptRunning && (!cleanupFailed || recoveryReason != VpnRecoveryReason.None))
         {
             if (recoveryReason == VpnRecoveryReason.None && error?.StartsWith("Xray-core завершился", StringComparison.Ordinal) == true)
                 recoveryReason = VpnRecoveryReason.TunnelProcessExited;
@@ -435,47 +484,18 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
     private void QueueReconnect(VpnRecoveryReason reason)
     {
         var profile = reconnectProfile;
-        var policy = connectionPolicy().Normalize();
-        var schedule = ReconnectSchedule.CreateForActiveTunnel(reconnectFailures);
-        if (reason == VpnRecoveryReason.None || profile is null) return;
-        if (schedule is null)
-        {
-            Publish(VpnConnectionState.Error, IsNetworkProtectionActive
-                ? "Автоматические попытки приостановлены после 10 сбоев. Kill switch сохраняет блокировку; VPN возобновится при восстановлении сети."
-                : "Автоматические попытки приостановлены после 10 сбоев. VPN возобновится при восстановлении сети.");
-            ArmRecoveryAfterNetworkReturns(profile, reason);
-            return;
-        }
+        if (reason == VpnRecoveryReason.None || profile is null || connectionAttemptRunning) return;
         var token = reconnectCancellation.Token;
         _ = Task.Run(async () =>
         {
             try
             {
-                if (reason is VpnRecoveryReason.NetworkChanged or VpnRecoveryReason.NetworkLost)
-                {
-                    Publish(VpnConnectionState.Reconnecting, HasPhysicalNetwork()
-                        ? "Физическая сеть доступна. Переподключаем VPN…"
-                        : "Нет подключения к интернету. Ожидаем восстановления сети…");
-                    await WaitForPhysicalNetworkAsync(token);
-                }
-                else
-                {
-                    Publish(VpnConnectionState.Reconnecting, $"Сеть изменилась. Повторное подключение через {schedule.Delay.TotalSeconds:0} с…");
-                    await Task.Delay(schedule.Delay, token);
-                }
-                token.ThrowIfCancellationRequested();
-                reconnectFailures++;
-                await ConnectCoreAsync(profile, token,
-                    preserveKillSwitch: policy.KillSwitchEnabled && IsNetworkProtectionActive,
-                    knownServerAddress: reconnectServerAddress,
-                    recoveryAttempt: true);
+                await WaitForPhysicalNetworkAsync(token);
+                await ConnectWithAttemptsAsync(profile, token, connectionPolicy().Normalize().KillSwitchEnabled && IsNetworkProtectionActive, reconnectServerAddress);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-            catch
-            {
-                // Preserve the same intent after a failed reconnect; the bounded schedule prevents a tight loop.
-                QueueReconnect(reason);
-            }
+            catch (ConnectionAttemptsExhaustedException) { ArmRecoveryAfterNetworkReturns(profile, reason); }
+            catch { /* The current failure was published by the bounded cycle. */ }
         }, CancellationToken.None);
     }
 
@@ -489,14 +509,13 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             try
             {
                 while (physicalNetworkAvailable.Wait(0)) { }
+                await physicalNetworkAvailable.WaitAsync(token);
                 while (!HasPhysicalNetwork()) await physicalNetworkAvailable.WaitAsync(token);
                 await Task.Delay(TimeSpan.FromMilliseconds(150), token);
-                reconnectFailures = 0;
                 Interlocked.Exchange(ref exhaustedRecoveryArmed, 0);
-                await ConnectCoreAsync(profile, token,
+                await ConnectWithAttemptsAsync(profile, token,
                     preserveKillSwitch: connectionPolicy().Normalize().KillSwitchEnabled && IsNetworkProtectionActive,
-                    knownServerAddress: reconnectServerAddress,
-                    recoveryAttempt: true);
+                    knownServerAddress: reconnectServerAddress);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch
@@ -540,7 +559,6 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         reconnectCancellation.Cancel();
         reconnectCancellation.Dispose();
         reconnectCancellation = new CancellationTokenSource();
-        reconnectFailures = 0;
         Interlocked.Exchange(ref exhaustedRecoveryArmed, 0);
     }
 
@@ -584,7 +602,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         if (sessionDirectory is not null)
         {
             var config = Path.Combine(sessionDirectory, "config.json");
-            foreach (var file in new[] { "amneziawg.json", "amneziawg.ready", "amneziawg.ready.tmp" })
+            foreach (var file in new[] { "amneziawg.json", "amneziawg.ready", "amneziawg.ready.tmp", "amneziawg.ready.status", "amneziawg.ready.status.tmp" })
             {
                 var path = Path.Combine(sessionDirectory, file);
                 if (File.Exists(path)) File.Delete(path);

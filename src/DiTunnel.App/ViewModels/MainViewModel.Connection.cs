@@ -75,6 +75,12 @@ public sealed partial class MainViewModel
 
     internal void ApplyEngineStatus(VpnStatus status, ImportedProfile? running)
     {
+        if (!OperatingSystem.IsAndroid() && status.State != ConnectionState)
+        {
+            AppDiagnosticEvents.Record(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.VpnStateChanged, status.State.ToString()));
+            if (status.Probe?.Diagnostics is { } diagnostic)
+                AppDiagnosticEvents.Record(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.WorkerExited, diagnostic.ErrorType, Stage: diagnostic.Stage));
+        }
         if (running is not null)
             running = catalog.Library.Profiles.FirstOrDefault(profile => SameProfile(profile, running)) ?? running;
         if (status.Probe is { } probe && running is not null)

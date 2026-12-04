@@ -30,6 +30,7 @@ internal sealed class LinuxClientRecoverySmoke : IPathMethodHandler
         await client.RestoreNetworkAsync(token);
         await client.ConnectAsync(profile, token);
         if (client.Status.State != VpnConnectionState.Connected) throw new Exception("Recovery retained a stale session");
+        if (client.Status.Probe?.Diagnostics is not { Connection.Attempt: 2, AwgHandshake.Confirmed: true, ProfileConfirmed: true }) throw new Exception("Typed startup diagnostics lost over D-Bus");
         await client.DisconnectAsync(token);
         if (client.Status.State != VpnConnectionState.Disconnected || client.IsNetworkProtectionActive) throw new Exception("Disconnect not confirmed");
         Console.WriteLine("PASS_CLIENT_RECOVERS_AFTER_CONNECT_AND_CLEANUP_FAILURE_WITHOUT_RESTART");
@@ -46,7 +47,15 @@ internal sealed class LinuxClientRecoverySmoke : IPathMethodHandler
         if (member == "RestoreNetwork") { fail = false; state = VpnConnectionState.Disconnected; }
         if (member == "Connect") state = VpnConnectionState.Connected;
         if (member == "Disconnect") state = VpnConnectionState.Disconnected;
-        if (member == "GetStatus")
+        if (member == "GetStatusDetails")
+        {
+            using var writer = context.CreateReplyWriter("sb");
+            var result = state == VpnConnectionState.Connected ? ProbePolicy.Success(400, "HTTPS", "HTTPS", true, platform: "Linux") : null;
+            if (result is not null) result = result with { Diagnostics = result.Diagnostics! with { Connection = new(2, 10, "1. Handshake AWG: Timeout\n2. HTTPS: None"), AwgHandshake = new(true, 200, new(6,1,0)) } };
+            writer.WriteString(System.Text.Json.JsonSerializer.Serialize(new VpnStatus(state, Probe: result), DiTunnel.Core.DiTunnelJsonContext.Default.VpnStatus));
+            writer.WriteBool(fail); context.Reply(writer.CreateMessage());
+        }
+        else if (member == "GetStatus")
         {
             using var writer = context.CreateReplyWriter("uxsb");
             writer.WriteUInt32((uint)state); writer.WriteInt64(0); writer.WriteString(""); writer.WriteBool(fail);

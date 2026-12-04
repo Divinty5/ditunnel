@@ -14,12 +14,19 @@ public sealed class WindowsServerProbe : IServerProbe
     public WindowsServerProbe(WindowsKillSwitchController? killSwitch = null, WindowsVpnEngine? engine = null)
     { this.killSwitch = killSwitch; this.engine = engine; }
 
-    public async Task<ServerProbeResult> ProbeAsync(ImportedProfile profile, CancellationToken cancellationToken = default, ServerProbeMode mode = ServerProbeMode.Fast)
+    public Task<ServerProbeResult> ProbeAsync(ImportedProfile profile, CancellationToken cancellationToken = default, ServerProbeMode mode = ServerProbeMode.Fast) =>
+        mode == ServerProbeMode.Https && AmneziaWgProfileConverter.IsAmneziaWg(profile)
+            ? ProbeAttempts.RunAwgAsync(token => ProbeCoreAsync(profile, token, mode), cancellationToken)
+            : ProbeCoreAsync(profile, cancellationToken, mode);
+
+    private async Task<ServerProbeResult> ProbeCoreAsync(ImportedProfile profile, CancellationToken cancellationToken, ServerProbeMode mode)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var method = mode == ServerProbeMode.Https ? "HTTPS" : AmneziaWgProfileConverter.IsAmneziaWg(profile) ? "TLS" : "HTTP";
         var stage = "Профиль";
-        var probeBudget = TimeSpan.FromSeconds(mode == ServerProbeMode.Fast ? 8 : 12);
+        var probeBudget = TimeSpan.FromSeconds(AmneziaWgProfileConverter.IsAmneziaWg(profile) ? 32 : mode == ServerProbeMode.Fast ? 8 : 16);
+        ServerProbeResult Complete(ServerProbeResult result) => result.Diagnostics is { } diagnostic
+            ? result with { Diagnostics = diagnostic with { DurationMilliseconds = watch.Elapsed.TotalMilliseconds } } : result;
         var directory = WindowsRuntime.CreateSession();
         var path = Path.Combine(directory, "config.json");
         try
@@ -31,9 +38,9 @@ public sealed class WindowsServerProbe : IServerProbe
             {
                 stage = "Xray";
                 var precise = mode == ServerProbeMode.Https;
-                var measured = await XrayServerProbe.MeasureAsync(active.Proxy, IPAddress.Loopback, WindowsRuntime.Find(),
+                var measured = await XrayServerProbe.ProbeAsync(active.Proxy, IPAddress.Loopback, WindowsRuntime.Find(),
                     cancellationToken, useHttps: precise, tcpOnly: !precise, probeTimeout: probeBudget);
-                return ProbePolicy.Success(measured, method, method, true, platform: "Windows");
+                return Complete(DesktopAwgDiagnostics.Attach(measured, active.Handshake));
             }
             stage = "Профиль";
             var configuration = awg?.CreateProxyConfiguration(0, "pending", "pending") ?? XrayProfileConverter.Convert(profile);
@@ -56,9 +63,10 @@ public sealed class WindowsServerProbe : IServerProbe
             timeout.CancelAfter(probeBudget);
             await using var awgRuntime = awg is null ? null : await WindowsAmneziaWgRuntime.StartAsync(awg, address.ToString(), directory, bypass.SourceAddress, timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
+            if (awgRuntime is not null) { stage = "Handshake AWG"; await awgRuntime.WaitHandshakeAsync(timeout.Token); }
             stage = "Xray";
-            var milliseconds = await XrayServerProbe.MeasureAsync(awgRuntime?.Proxy ?? configuration, address, WindowsRuntime.Find(), timeout.Token, useHttps, bypass.SourceAddress, tcpOnly, probeBudget);
-            return ProbePolicy.Success(milliseconds, method, method, true, platform: "Windows");
+            var milliseconds = await XrayServerProbe.ProbeAsync(awgRuntime?.Proxy ?? configuration, address, WindowsRuntime.Find(), timeout.Token, useHttps, bypass.SourceAddress, tcpOnly, probeBudget);
+            return Complete(DesktopAwgDiagnostics.Attach(milliseconds, awgRuntime?.Handshake));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception error) { return ProbePolicy.Failure(error, stage, method, watch.Elapsed.TotalMilliseconds, "Windows"); }

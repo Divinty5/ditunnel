@@ -96,6 +96,7 @@ internal interface ITunnelCore
 {
     bool HasExited { get; }
     int ExitCode { get; }
+    int ProcessId => 0;
     Task StopAsync();
 }
 
@@ -103,6 +104,7 @@ internal sealed class TunnelCore(System.Diagnostics.Process process) : ITunnelCo
 {
     public bool HasExited => process.HasExited;
     public int ExitCode => process.ExitCode;
+    public int ProcessId => process.Id;
     public async Task StopAsync()
     {
         try { if (!process.HasExited) { process.Kill(); await process.WaitForExitAsync(); } }

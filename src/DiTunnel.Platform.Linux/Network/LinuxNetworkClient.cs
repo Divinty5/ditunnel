@@ -14,6 +14,7 @@ public sealed class LinuxNetworkClient : IServerBatchProbe, IActiveTunnelProbe, 
     public VpnStatus Status { get; private set; } = VpnStatus.Disconnected;
     public ImportedProfile? ActiveProfile { get; private set; }
     public bool RequiresAdministrator => false;
+    public bool ManagesTunnelHealth => true;
     public event EventHandler<VpnStatus>? StatusChanged;
     private void Publish(VpnStatus status) { Status = status; if (status.State is VpnConnectionState.Disconnected or VpnConnectionState.Error) ActiveProfile = null; StatusChanged?.Invoke(this, status); }
     private readonly DBusConnection connection;
@@ -138,10 +139,11 @@ public sealed class LinuxNetworkClient : IServerBatchProbe, IActiveTunnelProbe, 
         var id = Guid.NewGuid();
         sessionId = id;
         Publish(new(VpnConnectionState.Connecting));
+        monitor ??= MonitorAsync();
         var call = connection.CallMethodAsync(CreateControl("Connect", id, profile.Content));
         try
         {
-            await call.WaitAsync(TimeSpan.FromSeconds(95), cancellationToken).ConfigureAwait(false);
+            await call.WaitAsync(TimeSpan.FromMinutes(20), cancellationToken).ConfigureAwait(false);
             ActiveProfile = profile;
             Publish(await ReadStatusAsync(cancellationToken).ConfigureAwait(false));
             monitor ??= MonitorAsync();
@@ -211,7 +213,7 @@ public sealed class LinuxNetworkClient : IServerBatchProbe, IActiveTunnelProbe, 
             var call = connection.CallMethodAsync(CreateControl("Switch", id, profile.Content));
             try
             {
-                await call.WaitAsync(TimeSpan.FromSeconds(95), cancellationToken).ConfigureAwait(false);
+                await call.WaitAsync(TimeSpan.FromMinutes(20), cancellationToken).ConfigureAwait(false);
                 ActiveProfile = profile;
                 Publish(await ReadStatusAsync(cancellationToken).ConfigureAwait(false));
             }
@@ -231,16 +233,15 @@ public sealed class LinuxNetworkClient : IServerBatchProbe, IActiveTunnelProbe, 
         finally { control.Release(); }
     }
 
-    private Task<VpnStatus> ReadStatusAsync(CancellationToken token) => connection.CallMethodAsync(CreateControl("GetStatus"), (message, _) =>
+    private Task<VpnStatus> ReadStatusAsync(CancellationToken token) => connection.CallMethodAsync(CreateControl("GetStatusDetails"), (message, _) =>
     {
         var reader = message.GetBodyReader();
-        var state = reader.ReadUInt32();
-        var since = reader.ReadInt64();
-        var text = reader.ReadString();
-        var protectedNetwork = reader.ReadBool();
-        if (state > (uint)VpnConnectionState.Error || text.Length > 512) throw new InvalidOperationException();
-        IsNetworkProtectionActive = protectedNetwork;
-        return new VpnStatus((VpnConnectionState)state, text.Length == 0 ? null : text, since == 0 ? null : DateTimeOffset.FromUnixTimeSeconds(since));
+        var json = reader.ReadString();
+        if (json.Length > 32768) throw new InvalidOperationException();
+        var status = JsonSerializer.Deserialize(json, DiTunnelJsonContext.Default.VpnStatus) ?? throw new InvalidOperationException();
+        if (!Enum.IsDefined(status.State)) throw new InvalidOperationException();
+        IsNetworkProtectionActive = reader.ReadBool();
+        return status;
     }).WaitAsync(TimeSpan.FromSeconds(5), token);
 
     public async Task RefreshStatusAsync(CancellationToken token = default) => Publish(await ReadStatusAsync(token).ConfigureAwait(false));
@@ -252,8 +253,7 @@ public sealed class LinuxNetworkClient : IServerBatchProbe, IActiveTunnelProbe, 
             while (!monitoring.IsCancellationRequested)
             {
                 await Task.Delay(1000, monitoring.Token).ConfigureAwait(false);
-                if (sessionId is null || Status.State is not (VpnConnectionState.Connected or VpnConnectionState.Error)) continue;
-                if (!await control.WaitAsync(0, monitoring.Token).ConfigureAwait(false)) continue;
+                if (sessionId is null) continue;
                 try
                 {
                     var status = await ReadStatusAsync(monitoring.Token).ConfigureAwait(false);
@@ -262,7 +262,6 @@ public sealed class LinuxNetworkClient : IServerBatchProbe, IActiveTunnelProbe, 
                 }
                 catch (OperationCanceledException) when (monitoring.IsCancellationRequested) { throw; }
                 catch { Publish(new(VpnConnectionState.Error, "Связь с сетевой службой потеряна. Нажмите «Восстановить сеть».")); }
-                finally { control.Release(); }
             }
         }
         catch (OperationCanceledException) when (monitoring.IsCancellationRequested) { }

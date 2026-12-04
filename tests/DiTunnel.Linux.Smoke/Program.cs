@@ -16,6 +16,7 @@ internal static class Program
 {
     public static async Task Main(string[] args)
     {
+        if (OperatingSystem.IsLinux() && args is ["--client-recovery"]) { using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60)); await LinuxClientRecoverySmoke.RunAsync(stop.Token); return; }
         if (OperatingSystem.IsLinux() && args is ["--protected-switch-vm"]) { await LinuxProtectedSwitchSmoke.RunAsync(); return; }
         if (OperatingSystem.IsLinux() && args is ["--private-subscription-vm", var subscription]) { await LinuxPrivateSubscriptionSmoke.RunAsync(subscription); return; }
         if (args.Length == 3 && args[0] == "--vpn-namespace") { await LinuxVpnSmoke.RunAsync(args[1], int.Parse(args[2])); return; }

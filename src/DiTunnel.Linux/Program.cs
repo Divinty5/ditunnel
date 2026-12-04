@@ -40,6 +40,8 @@ internal static partial class Program
             // directories but share the same XDG_DATA_HOME.
             using var instance = AcquireInstance(paths.DataDirectory, args.Contains("--after-update"));
             if (instance is null) { Console.Error.WriteLine("Di-Tunnel уже запущен. Откройте существующее окно."); return 0; }
+            using var errors = new DesktopErrorJournal("Linux");
+            SharedApp.ReadPreviousExitReport = errors.Report;
             if (NormalizeProcessRules(UserSettings.Current))
                 try { UserSettings.Current.Save(); } catch { /* Keep the corrected rules in memory if settings are read-only. */ }
             IProfileStore store;
@@ -73,7 +75,7 @@ internal static partial class Program
             SharedApp.CreateMainViewModel = () =>
             {
                 var model = new MainViewModel(canConnect ? network : null, store: store, probe: canProbe ? network : null,
-                    countryResolver: new LinuxServerCountryResolver("/usr/lib/ditunnel/runtime/geoip.dat"),
+                    countryResolver: new LinuxServerCountryResolver("/usr/lib/ditunnel/runtime/country-geoip.dat"),
                     platform: platform, installedApplicationProvider: new LinuxInstalledApplications(),
                     directSubscriptionClient: () => OperatingSystem.IsLinux()
                         ? LinuxSubscriptionNetwork.CreateClient() : throw new PlatformNotSupportedException());
@@ -84,7 +86,9 @@ internal static partial class Program
                     : "Linux-интерфейс готов. Установите сетевую службу для проверки серверов и VPN.");
                 return model;
             };
-            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+            try { BuildAvaloniaApp().StartWithClassicDesktopLifetime(args); }
+            catch (Exception error) { errors.Capture(error); throw; }
+            errors.Complete();
             return 0;
         }
         catch

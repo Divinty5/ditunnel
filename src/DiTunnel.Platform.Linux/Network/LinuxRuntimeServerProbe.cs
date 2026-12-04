@@ -18,7 +18,9 @@ public sealed class LinuxRuntimeServerProbe(string runtimeDirectory, string stat
     public async Task<ServerProbeResult> ProbeAsync(ImportedProfile profile, CancellationToken cancellationToken = default, ServerProbeMode mode = ServerProbeMode.Fast)
     {
         if (operations is not null) await operations.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { return await ProbeCoreAsync(profile, cancellationToken, mode).ConfigureAwait(false); }
+        try { return mode == ServerProbeMode.Https && AmneziaWgProfileConverter.IsAmneziaWg(profile)
+            ? await ProbeAttempts.RunAwgAsync(token => ProbeCoreAsync(profile, token, mode), cancellationToken).ConfigureAwait(false)
+            : await ProbeCoreAsync(profile, cancellationToken, mode).ConfigureAwait(false); }
         finally { operations?.Release(); }
     }
 
@@ -28,7 +30,7 @@ public sealed class LinuxRuntimeServerProbe(string runtimeDirectory, string stat
         var stage = "Профиль";
         var method = mode == ServerProbeMode.Https ? "HTTPS" : AmneziaWgProfileConverter.IsAmneziaWg(profile) ? "TLS" : "HTTP";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var budget = TimeSpan.FromSeconds(mode == ServerProbeMode.Fast ? 8 : 12);
+        var budget = TimeSpan.FromSeconds(AmneziaWgProfileConverter.IsAmneziaWg(profile) ? 32 : mode == ServerProbeMode.Fast ? 8 : 16);
         timeout.CancelAfter(budget);
         var directory = Path.Combine(stateDirectory, "probe-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -49,6 +51,7 @@ public sealed class LinuxRuntimeServerProbe(string runtimeDirectory, string stat
             // Linux AWG supports both transport families; IPv6 sockets are explicit.
             if (awg is not null) stage = "AmneziaWG";
             await using var bridge = awg is null ? null : await StartAwgAsync(awg, address, directory, timeout.Token, transportMark).ConfigureAwait(false);
+            if (bridge is not null) { stage = "Handshake AWG"; await bridge.WaitHandshakeAsync(timeout.Token).ConfigureAwait(false); }
             stage = "Xray";
             var xray = VerifyRuntime("xray");
             configuration = bridge?.Proxy ?? converted!;
@@ -62,10 +65,11 @@ public sealed class LinuxRuntimeServerProbe(string runtimeDirectory, string stat
                 sockopt["mark"] = transportMark;
                 configuration = configuration with { Outbound = outbound };
             }
-            var milliseconds = await XrayServerProbe.MeasureAsync(configuration, address, xray, timeout.Token,
+            var milliseconds = await XrayServerProbe.ProbeAsync(configuration, address, xray, timeout.Token,
                 useHttps: mode == ServerProbeMode.Https, tcpOnly: awg is not null && mode == ServerProbeMode.Fast, probeTimeout: budget,
                 processLifetimeFactory: static process => new LinuxProcessLifetime(process), platform: "Linux").ConfigureAwait(false);
-            return ProbePolicy.Success(milliseconds, method, method, true, platform: "Linux");
+            var complete = DesktopAwgDiagnostics.Attach(milliseconds, bridge?.Handshake);
+            return complete.Diagnostics is { } diagnostic ? complete with { Diagnostics = diagnostic with { DurationMilliseconds = watch.Elapsed.TotalMilliseconds } } : complete;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception error) { return ProbePolicy.Failure(error, stage, method, watch.Elapsed.TotalMilliseconds, "Linux"); }
@@ -109,7 +113,7 @@ public sealed class LinuxRuntimeServerProbe(string runtimeDirectory, string stat
             var line = await process.StandardOutput.ReadLineAsync(token).ConfigureAwait(false);
             if (line is null || !line.StartsWith("READY_", StringComparison.Ordinal) || !int.TryParse(line[6..], out var port) || port is < 1 or > 65535)
                 throw new InvalidOperationException();
-            return new(process, lifetime, errors, configuration.CreateProxyConfiguration(port, username, password));
+            return new(process, lifetime, errors, ready, configuration.CreateProxyConfiguration(port, username, password));
         }
         catch
         {
@@ -131,8 +135,10 @@ public sealed class LinuxRuntimeServerProbe(string runtimeDirectory, string stat
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
-    internal sealed class AwgLease(Process process, LinuxProcessLifetime lifetime, Task<string> errors, XrayProfileConfiguration proxy) : IAsyncDisposable
+    internal sealed class AwgLease(Process process, LinuxProcessLifetime lifetime, Task<string> errors, string ready, XrayProfileConfiguration proxy) : IAsyncDisposable
     {
+        public Task<ProbeHandshakeDiagnostics> WaitHandshakeAsync(CancellationToken token) => DesktopAwgDiagnostics.WaitAsync(ready, process.Id, () => !process.HasExited, "Linux", token);
+        public ProbeHandshakeDiagnostics? Handshake => DesktopAwgDiagnostics.Read(ready, process.Id);
         public bool IsRunning => !process.HasExited;
         public XrayProfileConfiguration Proxy { get; } = proxy;
         public async ValueTask DisposeAsync()
