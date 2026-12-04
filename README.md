@@ -14,6 +14,8 @@ Di-Tunnel — VPN-клиент с открытым исходным кодом �
 
 ## Скачать
 
+**Для тестирования всех платформ:** [предварительный релиз 0.7.3](https://github.com/Divinty5/ditunnel/releases/tag/v0.7.3) · [изменения и известные ограничения](docs/release-0.7.3.md). Предрелиз устанавливается вручную; автоматическое обновление предлагает стабильные выпуски.
+
 Скачайте пакет для своей системы и соседний файл с контрольной суммой SHA-256. Если в последнем выпуске нет пакета для вашей платформы, выберите последний стабильный выпуск, где он есть. [Последний общий релиз](https://github.com/Divinty5/ditunnel/releases/latest) · [Все выпуски](https://github.com/Divinty5/ditunnel/releases).
 
 | Платформа | Минимальные требования | Файл |
@@ -41,7 +43,7 @@ Di-Tunnel — VPN-клиент с открытым исходным кодом �
 
 ## Документация
 
-[Подготовленная Android-версия 0.7.3](docs/release-0.7.3-android.md) · [Перенос исправлений на Windows и Linux](docs/desktop-0.7.3-porting.md).
+[Общий предрелиз 0.7.3](docs/release-0.7.3.md) · [Android 0.7.3](docs/release-0.7.3-android.md) · [Перенос исправлений на Windows и Linux](docs/desktop-0.7.3-porting.md).
 
 [Руководство пользователя](docs/user-guide.md) · [Установка Ubuntu](docs/linux-installation.md) · [Архитектура](docs/architecture.md) · [Сборка и публикация](docs/build-and-release.md) · [Каталог документации](docs/README.md).
 

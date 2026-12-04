@@ -26,3 +26,5 @@
 - [Windows 0.6.11](release-0.6.11-windows.md) снят из-за сбоя автообновления.
 - Linux: [0.6.6](release-0.6.6-linux.md), [VM 0.6.6](linux-0.6.6-validation.md), [0.6.5](linux-0.6.5-validation.md), [0.6.0](release-0.6.0-linux.md).
 - Другие прогоны: [Windows 0.6.5](windows-0.6.5-validation.md), [восстановление](controls-recovery-validation.md), [Android 0.5.20](android-0.5.20-api27-test.md), [0.5.21](android-0.5.21-network-validation.md), [0.5.22](android-0.5.22-probe-diagnostics.md), [обмен AWG 0.5.23](awg-sharing-0.5.23-test.md).
+
+[Общий предварительный релиз 0.7.3](release-0.7.3.md): Windows, Android и Linux, изменения и известные ограничения.
