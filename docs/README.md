@@ -1,6 +1,6 @@
 # Документация Di-Tunnel
 
-[Заметки к Android 0.7.3](release-0.7.3-android.md) описывают исправления Hysteria 2, проверки AWG, восстановление и диагностику. [Перенос на Windows и Linux](desktop-0.7.3-porting.md) отделяет уже общий код от платформенных изменений.
+[Общий предварительный релиз 0.7.3](release-0.7.3.md) объединяет Windows, Android и Linux. [Заметки Android](release-0.7.3-android.md) и [перенос на настольные системы](desktop-0.7.3-porting.md) описывают особенности платформ; [история ошибок](android-crash-history.md) — диагностику и её ограничения.
 
 [Заметки к 0.7.1](release-0.7.1.md) содержат сведения о пакетах Windows, Android и Ubuntu, результаты и сценарии проверки. [Последний общий выпуск](https://github.com/Divinty5/ditunnel/releases/latest).
 
@@ -26,5 +26,3 @@
 - [Windows 0.6.11](release-0.6.11-windows.md) снят из-за сбоя автообновления.
 - Linux: [0.6.6](release-0.6.6-linux.md), [VM 0.6.6](linux-0.6.6-validation.md), [0.6.5](linux-0.6.5-validation.md), [0.6.0](release-0.6.0-linux.md).
 - Другие прогоны: [Windows 0.6.5](windows-0.6.5-validation.md), [восстановление](controls-recovery-validation.md), [Android 0.5.20](android-0.5.20-api27-test.md), [0.5.21](android-0.5.21-network-validation.md), [0.5.22](android-0.5.22-probe-diagnostics.md), [обмен AWG 0.5.23](awg-sharing-0.5.23-test.md).
-
-[Общий предварительный релиз 0.7.3](release-0.7.3.md): Windows, Android и Linux, изменения и известные ограничения.
