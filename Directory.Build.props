@@ -7,10 +7,10 @@
     <AnalysisLevel>latest</AnalysisLevel>
     <Product>Di-Tunnel</Product>
     <Version>0.7.1</Version>
-    <WindowsVersion>0.7.1</WindowsVersion>
+    <WindowsVersion>0.7.3</WindowsVersion>
     <AndroidVersion>0.7.3</AndroidVersion>
     <AndroidMinimumApiLevel>27</AndroidMinimumApiLevel>
-    <LinuxVersion>0.7.1</LinuxVersion>
+    <LinuxVersion>0.7.3</LinuxVersion>
     <Company>Di Vinty Interactive</Company>
     <Authors>Di Vinty Interactive</Authors>
     <Copyright>Copyright © 2026 Di Vinty Interactive</Copyright>

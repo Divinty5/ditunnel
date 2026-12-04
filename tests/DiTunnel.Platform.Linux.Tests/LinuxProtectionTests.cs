@@ -52,7 +52,7 @@ public sealed class LinuxProtectionTests
             File.WriteAllBytes(Path.Combine(root,"xray"),[1,2,3]);
             Assert.False(LinuxXrayProcessSupport.IsAvailable(root));
             var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(new byte[]{1,2,3}));
-            File.WriteAllText(Path.Combine(root,"XRAY-SOURCE.json"),new JsonObject{["linuxProcessLookup"]=3,["binarySha256"]=hash}.ToJsonString());
+            File.WriteAllText(Path.Combine(root,"XRAY-SOURCE.json"),new JsonObject{["linuxProcessLookup"]=4,["binarySha256"]=hash}.ToJsonString());
             Assert.True(LinuxXrayProcessSupport.IsAvailable(root));
             File.WriteAllBytes(Path.Combine(root,"xray"),[4,5,6]);
             Assert.False(LinuxXrayProcessSupport.IsAvailable(root));
@@ -126,7 +126,7 @@ public sealed class LinuxProtectionTests
     [Fact]
     public async Task Failed_start_and_denied_recovery_do_not_release_protection()
     {
-        await using var coordinator = new LinuxVpnCoordinator(() => new FailedProtectedSession());
+        await using var coordinator = new LinuxVpnCoordinator(() => new FailedProtectedSession(), (_, _) => Task.CompletedTask);
         var id=Guid.NewGuid();
         await Assert.ThrowsAsync<InvalidOperationException>(() => coordinator.ConnectAsync(":1.1",id,new("Synthetic","VLESS","unused"),_=>Task.FromResult(true)));
         await coordinator.DisconnectAsync(":1.1",id);

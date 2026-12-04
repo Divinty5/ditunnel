@@ -27,11 +27,14 @@
     <Content Include="..\..\.tools\shell-icon\Release\DiTunnel.ShellIcon.dll" Link="DiTunnel.ShellIcon.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\.tools\shell-icon\Release\LICENSE-MINHOOK.txt" Link="Licenses\ShellIcon\LICENSE-MINHOOK.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\.tools\shell-icon\Release\THIRD-PARTY-NOTICES.txt" Link="Licenses\ShellIcon\THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="..\..\.tools\xray\26.6.27\windows-x64\geoip.dat" Link="Runtime\geoip.dat" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\.tools\xray\26.6.27\windows-x64\geoip.dat')" />
-    <Content Include="..\..\.tools\xray\26.6.27\windows-x64\geosite.dat" Link="Runtime\geosite.dat" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\.tools\xray\26.6.27\windows-x64\geosite.dat')" />
-    <Content Include="..\..\.tools\xray\26.6.27\windows-x64\xray.exe" Link="Runtime\xray.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\.tools\xray\26.6.27\windows-x64\xray.exe')" />
-    <Content Include="..\..\.tools\xray\26.6.27\windows-x64\wintun.dll" Link="Runtime\wintun.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\.tools\xray\26.6.27\windows-x64\wintun.dll')" />
-    <Content Include="..\..\.tools\xray\26.6.27\windows-x64\LICENSE*" Link="Runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\.tools\country-geoip\202612012205\geoip.dat" Link="Runtime\country-geoip.dat" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\third-party\country-geoip-notices.txt" Link="Licenses\country-geoip-notices.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\third-party\licenses\country-geoip-GPL-3.0.txt" Link="Licenses\country-geoip-GPL-3.0.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\.tools\xray\26.11.9\windows-x64\geoip.dat" Link="Runtime\geoip.dat" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\.tools\xray\26.11.9\windows-x64\geoip.dat')" />
+    <Content Include="..\..\.tools\xray\26.11.9\windows-x64\geosite.dat" Link="Runtime\geosite.dat" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\.tools\xray\26.11.9\windows-x64\geosite.dat')" />
+    <Content Include="..\..\.tools\xray\26.11.9\windows-x64\xray.exe" Link="Runtime\xray.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\.tools\xray\26.11.9\windows-x64\xray.exe')" />
+    <Content Include="..\..\.tools\xray\26.11.9\windows-x64\wintun.dll" Link="Runtime\wintun.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\.tools\xray\26.11.9\windows-x64\wintun.dll')" />
+    <Content Include="..\..\.tools\xray\26.11.9\windows-x64\LICENSE*" Link="Runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="CopyNetworkHost" AfterTargets="Build">
     <MSBuild Projects="..\DiTunnel.NetworkHost\DiTunnel.NetworkHost.csproj" Targets="GetTargetPath">

@@ -9,7 +9,7 @@ namespace DiTunnel.Platform.Windows;
 public sealed class WindowsServerCountryResolver : IServerCountryResolver
 {
     private readonly Lazy<Task<GeoIpDatabase>> database = new(() => Task.Run(() =>
-        GeoIpDatabase.Load(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Runtime", "geoip.dat")))));
+        GeoIpDatabase.Load(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Runtime", "country-geoip.dat")))));
     private readonly ConcurrentDictionary<string, Task<string?>> cache = new(StringComparer.OrdinalIgnoreCase);
 
     public async Task<string?> ResolveAsync(ImportedProfile profile, CancellationToken cancellationToken = default)

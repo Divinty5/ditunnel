@@ -44,7 +44,7 @@ def verify_runtime(directory):
         if digest(directory / name) != (directory / (name + ".sha256")).read_text().strip():
             raise RuntimeError("Linux runtime checksum mismatch: " + name)
     metadata = json.loads((directory / "XRAY-SOURCE.json").read_text())
-    if metadata.get("linuxProcessLookup") != 3 or metadata.get("binarySha256") != digest(directory / "xray"):
+    if metadata.get("linuxProcessLookup") != 4 or metadata.get("binarySha256") != digest(directory / "xray"):
         raise RuntimeError("Linux process lookup metadata mismatch")
     for name in ("LICENSE-XRAY", "LICENSE-DITUNNEL", "THIRD-PARTY-NOTICES.txt", "xray-process-source/process_lookup.py"):
         if not (directory / name).is_file():
@@ -111,6 +111,15 @@ def main():
             for pdb in destination.glob("*.pdb"):
                 pdb.unlink()
         shutil.copytree(runtime, stage / "usr/lib/ditunnel/runtime")
+        country = json.loads((root / "eng/country-geoip-version.json").read_text())
+        country_source = root / ".tools/country-geoip" / country["version"] / "geoip.dat"
+        if digest(country_source) != country["sha256"]: raise RuntimeError("Country GeoIP checksum mismatch")
+        shutil.copyfile(country_source, stage / "usr/lib/ditunnel/runtime/country-geoip.dat")
+        license_dir = stage / "usr/share/doc/ditunnel"
+        license_dir.mkdir(parents=True, exist_ok=True)
+        for source in (root / "third-party/country-geoip-notices.txt", root / "third-party/licenses/country-geoip-GPL-3.0.txt"):
+            shutil.copyfile(source, license_dir / source.name)
+
         files = {
             "di-tunnel": "usr/bin/di-tunnel",
             "di-tunnel.desktop": "usr/share/applications/di-tunnel.desktop",
@@ -126,7 +135,7 @@ def main():
         icon.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(root / "icon.png", icon)
         doc = stage / "usr/share/doc/ditunnel"
-        doc.mkdir(parents=True)
+        doc.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(root / "LICENSE", doc / "copyright")
         shutil.copyfile(root / "docs/linux-installation.md", doc / "README.md")
         for name in ("linux-vm-testing.md", "linux-protection-stage.md"):
