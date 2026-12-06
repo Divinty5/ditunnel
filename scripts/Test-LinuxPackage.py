@@ -2,6 +2,7 @@
 """Read-only validation of the Linux release artifact and its checksum."""
 import argparse
 import hashlib
+import re
 from pathlib import Path, PurePosixPath
 import subprocess
 import tarfile
@@ -20,8 +21,11 @@ def runtime_path(name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path)
+    parser.add_argument("--expected-version", help="expected local test version override")
     args = parser.parse_args()
-    version = ET.parse(Path(__file__).resolve().parent.parent / "Directory.Build.props").findtext(".//LinuxVersion")
+    version = args.expected_version or ET.parse(Path(__file__).resolve().parent.parent / "Directory.Build.props").findtext(".//LinuxVersion")
+    if not version or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise RuntimeError("Invalid expected Linux version")
     name = f"Di-Tunnel-{version}-linux-amd64.deb"
     if args.package.name != name:
         raise RuntimeError("Unexpected release filename")

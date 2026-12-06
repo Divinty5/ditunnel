@@ -12,6 +12,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import struct
+import zipfile
 import xml.etree.ElementTree as ET
 
 
@@ -26,16 +28,38 @@ def run(*args, **kwargs):
 
 def build_installer(root, artifact, version, checksum):
     installer = artifact.with_name(f"Di-Tunnel-{version}-linux-amd64.run")
-    stub = (root / "packaging/linux/installer.sh").read_text(encoding="utf-8")
-    if not stub.endswith("__DITUNNEL_DEB__\n"):
-        raise RuntimeError("Missing installer payload marker")
-    stub = stub.replace("@VERSION@", version).replace("@PACKAGE@", artifact.name).replace("@SHA256@", checksum)
+    manifest = json.loads((root / "eng/linux-runtime.json").read_text())
+    cache = Path(os.environ.get("DITUNNEL_LINUX_CACHE", str(root / ".tools/linux-runtime")))
+    go = shutil.which("go") or str(cache / manifest["go"]["version"] / "go/bin/go")
+    if not Path(go).is_file():
+        raise RuntimeError("Go is required to build the native GUI installer; prepare the pinned Linux toolchain.")
+    stub = root / ".tools/linux-installer/launcher"
+    stub.parent.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, GOTOOLCHAIN="local", CGO_ENABLED="0", GOOS="linux", GOARCH="amd64")
+    run(go, "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", stub,
+        cwd=root / "runtime/linux-installer", env=env)
+    metadata = json.dumps(dict(version=version, package=artifact.name, sha256=checksum,
+        size=artifact.stat().st_size), separators=(",", ":")).encode("utf-8")
     with installer.open("wb") as output, artifact.open("rb") as payload:
-        output.write(stub.encode("utf-8"))
+        output.write(stub.read_bytes())
         shutil.copyfileobj(payload, output)
+        output.write(metadata)
+        output.write(struct.pack("<I", len(metadata)))
+        output.write(b"DTINST01")
     installer.chmod(0o755)
-    run("/bin/sh", installer, "--verify")
+    run(installer, "--verify")
     installer.with_suffix(".run.sha256").write_text(digest(installer) + "  " + installer.name + "\n")
+    archive = artifact.with_name(f"Di-Tunnel-{version}-linux-amd64-installer.zip")
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
+        entry = zipfile.ZipInfo(installer.name)
+        entry.create_system = 3
+        entry.external_attr = (0o100755 << 16)
+        entry.compress_type = zipfile.ZIP_DEFLATED
+        zipped.writestr(entry, installer.read_bytes())
+        zipped.writestr("README.txt", "Распакуйте архив в папку и запустите установщик двойным щелчком.\n"
+            "Перед обновлением завершите запущенный Di-Tunnel через «Выйти».\nАрхив содержит права запуска Linux; отдельный файл из браузера может потребовать разрешения на запуск.\n"
+            "Extract the archive into a folder, then double-click the installer.\n")
+    archive.with_suffix(".zip.sha256").write_text(digest(archive) + "  " + archive.name + "\n")
     return installer
 
 
@@ -76,11 +100,12 @@ def main():
     parser.add_argument("--test", action="store_true", help="run managed tests and runtime tests")
     parser.add_argument("--runtime-directory", type=Path, help="reuse a previously prepared and verified Linux runtime")
     parser.add_argument("--output", type=Path, help="artifact output directory")
+    parser.add_argument("--version", help="local test version override (major.minor.patch)")
     args = parser.parse_args()
     if sys.platform != "linux" or platform.machine() != "x86_64":
         parser.error("Linux amd64 is required")
     root = Path(__file__).resolve().parent.parent
-    version = ET.parse(root / "Directory.Build.props").findtext(".//LinuxVersion")
+    version = args.version or ET.parse(root / "Directory.Build.props").findtext(".//LinuxVersion")
     if not version or not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise RuntimeError("Invalid LinuxVersion")
     output = (args.output or root / "artifacts/linux/release").resolve()
@@ -92,10 +117,11 @@ def main():
     verify_runtime(runtime)
     build = output / "build"
     property_arg = "-p:DITUNNEL_BUILD_ROOT=" + str(build)
+    version_arg = "-p:LinuxVersion=" + version
     if args.test:
         os.environ["DITUNNEL_TEST_XRAY"] = str(runtime / "xray")
         for project in ("DiTunnel.Core.Tests", "DiTunnel.Infrastructure.Xray.Tests", "DiTunnel.App.Tests", "DiTunnel.Platform.Linux.Tests"):
-            run(dotnet, "test", root / "tests" / project / (project + ".csproj"), "-c", "Release", property_arg, "--disable-build-servers", "-m:1", "-v:minimal")
+            run(dotnet, "test", root / "tests" / project / (project + ".csproj"), "-c", "Release", property_arg, version_arg, "--disable-build-servers", "-m:1", "-v:minimal")
     # Stage only inside a newly created private build directory. A failed build
     # cannot delete a caller-supplied output or an installed application.
     # The checkout/output can be on a Windows mount in WSL, where chmod does not
@@ -106,7 +132,7 @@ def main():
         for project, name in (("DiTunnel.Linux", "ui"), ("DiTunnel.NetworkHost.Linux", "host")):
             destination = stage / "usr/lib/ditunnel" / name
             run(dotnet, "publish", root / "src" / project / (project + ".csproj"), "-c", "Release", "-r", "linux-x64",
-                "--self-contained", "true", "-p:PublishTrimmed=false", "-p:PublishSingleFile=false", property_arg,
+                "--self-contained", "true", "-p:PublishTrimmed=false", "-p:PublishSingleFile=false", property_arg, version_arg,
                 "--disable-build-servers", "-m:1", "-o", destination, "-v:minimal")
             for pdb in destination.glob("*.pdb"):
                 pdb.unlink()
@@ -181,7 +207,7 @@ def main():
         run("dpkg-deb", "--root-owner-group", "-Zxz", "-z9", "-Sextreme", "--threads-max=1", "--build", stage, artifact)
     checksum = digest(artifact)
     (output / (artifact.name + ".sha256")).write_text(checksum + "  " + artifact.name + "\n")
-    run(sys.executable, root / "scripts/Test-LinuxPackage.py", artifact)
+    run(sys.executable, root / "scripts/Test-LinuxPackage.py", artifact, "--expected-version", version)
     installer = build_installer(root, artifact, version, checksum)
     print("Linux package:", artifact, flush=True)
     print("Graphical installer:", installer, flush=True)
