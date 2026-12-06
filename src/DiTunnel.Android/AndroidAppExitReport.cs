@@ -64,7 +64,7 @@ internal static class AndroidAppExitReport
                 {
                     exits = AppExitHistory.Merge(previous?.Exits ?? [], incoming, DateTimeOffset.UtcNow);
                     errors = AppExitHistory.PruneErrors((previous?.Errors ?? []).Concat(errors), DateTimeOffset.UtcNow);
-                    preferSerial = exits.Any(e => e.Exit.Timestamp >= now.AddDays(-1) && e.Exit.ReasonCode is 3 or 17);
+                    preferSerial = exits.Any(e => e.Exit.Timestamp >= now.AddDays(-1) && AppExitHistory.RequiresConservativeProbes(e.Exit));
                 }
             }
             catch { }

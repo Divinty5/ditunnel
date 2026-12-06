@@ -33,6 +33,14 @@ public static class AppExitHistory
     public static string DeviceText(string? value) => value is { Length: > 0 and <= 96 }
         && value.All(c => char.IsLetterOrDigit(c) || c is ' ' or '.' or '-' or '_' or '(' or ')') ? value : "unknown";
     public static bool IsAbnormal(int reason) => reason is -1 or 0 or 2 or 3 or 4 or 5 or 6 or 7 or 9 or 12 or 13 or 14 or 17;
+    // Cached UI reclamation is not evidence that the separate VPN/probe process crashed.
+    public static bool IsCachedUiStop(AppExitDiagnostics exit) => exit.Platform == "Android"
+        && exit.ProcessRole == "Main" && exit.Importance is >= 400 and < 1000
+        && exit.ExceptionType is null && exit.NativeCrash is null
+        && (exit.ReasonCode is 3 or 13 || exit.ReasonCode == 2 && exit.Status == 9);
+    public static bool RequiresAttention(AppExitDiagnostics exit) => IsAbnormal(exit.ReasonCode) && !IsCachedUiStop(exit);
+    public static bool RequiresConservativeProbes(AppExitDiagnostics exit) =>
+        exit.ReasonCode is 3 or 17 && !IsCachedUiStop(exit);
     public static bool KeepHelper(int reason) => reason is 3 or 4 or 5 or 6 or 7 or 9 or 12 or 14 or 17;
 
     public static AppMemorySnapshot Clean(AppMemorySnapshot memory) => new(
@@ -90,8 +98,15 @@ public static class AppExitHistory
         zone ??= TimeZoneInfo.Local;
         var text = new StringBuilder($"Отчёт об ошибках\nDi-Tunnel {platform} {version}\nУстройство: {device}\nЧасовой пояс: {zone.Id}\nИстория за 3 дня\n");
         var history = Merge([], entries, now);
-        var abnormal = history.Where(e => IsAbnormal(e.Exit.ReasonCode)).ToArray();
+        var abnormal = history.Where(e => RequiresAttention(e.Exit)).ToArray();
         text.AppendLine($"Завершений: {history.Length}; требующих внимания: {abnormal.Length}");
+        var cached = history.Where(e => IsCachedUiStop(e.Exit)).ToArray();
+        if (cached.Length > 0)
+        {
+            text.AppendLine($"Фоновых завершений интерфейса: {cached.Length}");
+            text.AppendLine($"Последнее фоновое завершение: {AppExitDiagnostics.LocalTime(cached[0].Exit.Timestamp, zone)} | {AppExitDiagnostics.ReasonName(cached[0].Exit.ReasonCode)}");
+            text.AppendLine("Android остановил кэшированный интерфейс. Эта запись не подтверждает сбой VPN.");
+        }
         foreach (var item in abnormal.Take(5))
         {
             text.Append('\n').AppendLine(item.Exit.ToDisplayString(zone));
