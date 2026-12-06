@@ -21,6 +21,15 @@ public sealed class UserSettings
     public string Language { get; set; } = "ru";
     public string Theme { get; set; } = "system";
     public string CloseAction { get; set; } = "ask";
+    public bool LinuxBackgroundCloseMigrated { get; set; }
+    public bool EnableLinuxBackgroundClose()
+    {
+        if (LinuxBackgroundCloseMigrated) return false;
+        LinuxBackgroundCloseMigrated = true;
+        // Earlier Linux versions offered only exit/cancel. Offer the new option once.
+        if (CloseAction == "exit") CloseAction = "ask";
+        return true;
+    }
     public bool LowestMode { get; set; }
     public ServerProbeMode ServerProbeMode { get; set; } = ServerProbeMode.Fast;
     public string? SelectedSourceId { get; set; }

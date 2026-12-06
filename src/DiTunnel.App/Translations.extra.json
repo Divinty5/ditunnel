@@ -1,4 +1,9 @@
 {
+  "Minimize and keep VPN running": {"es": "Minimizar y mantener la VPN", "zh-Hans": "最小化并保持 VPN 运行"},
+  "Background UI terminations: ": {"es": "Finalizaciones de la interfaz en segundo plano: ", "zh-Hans": "后台界面终止次数："},
+  "Last background UI termination: ": {"es": "Última finalización de la interfaz en segundo plano: ", "zh-Hans": "最近一次后台界面终止："},
+  "Android stopped the cached UI. This record does not confirm a VPN failure.": {"es": "Android detuvo la interfaz en caché. Este registro no confirma un fallo de la VPN.", "zh-Hans": "Android 终止了缓存的界面。此记录并不表示 VPN 发生故障。"},
+  "Report copied.": {"es": "Informe copiado.", "zh-Hans": "报告已复制。"},
   "Refresh subscriptions directly": { "es": "Actualizar las suscripciones directamente", "zh-Hans": "直连更新订阅" },
   "VPN protection blocked direct subscription refresh.": { "es": "La protección de la VPN bloqueó la actualización directa de las suscripciones.", "zh-Hans": "VPN 防护已阻止直连更新订阅。" },
   "Direct subscription refresh is unavailable. Check the physical network connection.": { "es": "No se pueden actualizar las suscripciones directamente. Comprueba la conexión física a la red.", "zh-Hans": "无法直连更新订阅。请检查底层网络连接。" },

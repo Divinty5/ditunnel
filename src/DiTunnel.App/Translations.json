@@ -1,4 +1,9 @@
 {
+  "Свернуть и оставить VPN": "Minimize and keep VPN running",
+  "Фоновых завершений интерфейса: ": "Background UI terminations: ",
+  "Последнее фоновое завершение: ": "Last background UI termination: ",
+  "Android остановил кэшированный интерфейс. Эта запись не подтверждает сбой VPN.": "Android stopped the cached UI. This record does not confirm a VPN failure.",
+  "Отчёт скопирован.": "Report copied.",
   "Свернуть": "Minimize",
   "Развернуть": "Maximize",
   "Восстановить": "Restore",

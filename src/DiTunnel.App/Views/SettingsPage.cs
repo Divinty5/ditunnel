@@ -82,9 +82,9 @@ internal static class SettingsPage
             var theme = new ComboBox { ItemsSource = new[] { L.T("Системная"), L.T("Тёмная"), L.T("Светлая") }, HorizontalAlignment = HorizontalAlignment.Stretch,
                 SelectedIndex = Array.IndexOf(new[] { "system", "dark", "light" }, UserSettings.Current.Theme) };
             theme.SelectionChanged += (_, _) => { if (theme.SelectedIndex < 0) return; UserSettings.Current.Theme = new[] { "system", "dark", "light" }[theme.SelectedIndex]; UserSettings.Current.ApplyTheme(); Save(); };
-            string[] closeActions = App.Platform.SupportsHideToTray ? ["ask", "hide", "exit"] : ["ask", "exit"];
-            string[] closeLabels = App.Platform.SupportsHideToTray
-                ? [L.T("Спрашивать каждый раз"), L.T("Скрыть в трей"), L.T("Выйти")]
+            string[] closeActions = App.Platform.SupportsBackgroundWindow ? ["ask", "hide", "exit"] : ["ask", "exit"];
+            string[] closeLabels = App.Platform.SupportsBackgroundWindow
+                ? [L.T("Спрашивать каждый раз"), L.T(App.Platform.SupportsHideToTray ? "Скрыть в трей" : "Свернуть и оставить VPN"), L.T("Выйти")]
                 : [L.T("Спрашивать каждый раз"), L.T("Выйти")];
             var close = new ComboBox { ItemsSource = closeLabels, HorizontalAlignment = HorizontalAlignment.Stretch,
                 SelectedIndex = Math.Max(0, Array.IndexOf(closeActions, UserSettings.Current.CloseAction)) };
@@ -301,7 +301,8 @@ internal static class SettingsPage
                         if (readExitReport() is not { } report) { status.Text = L.T("Сведения о предыдущем завершении недоступны."); return; }
                         var clipboard = TopLevel.GetTopLevel(owner)?.Clipboard;
                         if (clipboard is null) { status.Text = L.T("Не удалось скопировать отчёт."); return; }
-                        await clipboard.SetTextAsync(L.T(report));
+                        if (!await DiagnosticClipboard.CopyAsync(clipboard, L.T(report)))
+                        { status.Text = L.T("Не удалось скопировать отчёт."); return; }
                         status.Text = L.T("Отчёт об ошибках скопирован.");
                     }
                     catch { status.Text = L.T("Не удалось скопировать отчёт."); }

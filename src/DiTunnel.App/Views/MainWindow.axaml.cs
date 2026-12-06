@@ -74,7 +74,7 @@ public partial class MainWindow : Window
             if (closing) return;
             closing = true;
             var action = UserSettings.Current.CloseAction;
-            if (action == "hide" && !App.Platform.SupportsHideToTray) action = "ask";
+            if (action == "hide" && !App.Platform.SupportsBackgroundWindow) action = "ask";
             if (action == "ask") action = await Dialogs.AskClose(this);
             if (exitStarted) return;
             if (action == "hide" && App.Platform.SupportsHideToTray && tray is not null)
@@ -84,6 +84,11 @@ public partial class MainWindow : Window
                 if (OperatingSystem.IsWindows() && WindowState == WindowState.Normal && TryGetPlatformHandle() is { } platform)
                     hiddenWindowBounds = WindowsWindowBounds.Capture(platform.Handle);
                 Hide(); closing = false; return;
+            }
+            if (action == "hide" && App.Platform.ReleaseTarget == ReleaseTarget.LinuxX64)
+            {
+                // Remain reachable from GNOME's dock without requiring a tray host.
+                SavePlacement(); WindowState = WindowState.Minimized; closing = false; return;
             }
             if (action == "hide" && DataContext is MainViewModel model) model.Notice = "Трей недоступен. Выберите «Выйти» в настройках.";
             if (action == "exit") await ExitAsync();

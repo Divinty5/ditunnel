@@ -106,10 +106,11 @@ public static class Dialogs
     {
         var dialog = Window(owner, "Закрыть Di-Tunnel?", 260);
         var panel = new StackPanel { Margin = new Thickness(24), Spacing = 16 };
-        panel.Children.Add(Label(App.Platform.SupportsHideToTray
+        panel.Children.Add(Label(App.Platform.SupportsBackgroundWindow
             ? "Скрыть приложение и оставить VPN работающим или выйти и отключить VPN?"
             : "Выйти из Di-Tunnel?"));
-        if (App.Platform.SupportsHideToTray) panel.Children.Add(Button("Скрыть в трей", () => dialog.Close("hide")));
+        if (App.Platform.SupportsBackgroundWindow) panel.Children.Add(Button(App.Platform.SupportsHideToTray
+            ? "Скрыть в трей" : "Свернуть и оставить VPN", () => dialog.Close("hide")));
         panel.Children.Add(Button("Выйти", () => dialog.Close("exit")));
         panel.Children.Add(Button("Отмена", () => dialog.Close((string?)null)));
         dialog.Content = Scroll(panel);

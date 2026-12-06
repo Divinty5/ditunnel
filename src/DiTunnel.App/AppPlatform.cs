@@ -26,6 +26,8 @@ public sealed record AppPlatform(
     public static AppPlatform Detect() => OperatingSystem.IsAndroid() ? Android
         : OperatingSystem.IsLinux() ? Linux : Windows;
 
+    public bool SupportsBackgroundWindow => SupportsHideToTray || ReleaseTarget == ReleaseTarget.LinuxX64;
+
     public StringComparer ApplicationPathComparer => CaseSensitiveApplicationPaths
         ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
 }

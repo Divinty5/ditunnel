@@ -42,7 +42,7 @@ internal static partial class Program
             if (instance is null) { Console.Error.WriteLine("Di-Tunnel уже запущен. Откройте существующее окно."); return 0; }
             using var errors = new DesktopErrorJournal("Linux");
             SharedApp.ReadPreviousExitReport = errors.Report;
-            if (NormalizeProcessRules(UserSettings.Current))
+            if (NormalizeProcessRules(UserSettings.Current) | UserSettings.Current.EnableLinuxBackgroundClose())
                 try { UserSettings.Current.Save(); } catch { /* Keep the corrected rules in memory if settings are read-only. */ }
             IProfileStore store;
             // No Avalonia dispatcher is running yet; keyring I/O is asynchronous

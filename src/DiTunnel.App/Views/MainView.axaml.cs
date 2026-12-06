@@ -214,13 +214,16 @@ public partial class MainView : UserControl
         if (DataContext is not MainViewModel vm || sender is not Button button) return;
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard is null) return;
+        button.IsEnabled = false;
         try
         {
-            await clipboard.SetTextAsync(vm.DiagnosticText);
-            button.Content = "✓";
+            var copied = await DiagnosticClipboard.CopyAsync(clipboard, vm.DiagnosticText);
+            button.Content = copied ? "✓" : "!";
+            ToolTip.SetTip(button, L.T(copied ? "Отчёт скопирован." : "Не удалось скопировать отчёт."));
             await Task.Delay(1500);
             button.Content = vm.CopyErrorText;
         }
         catch { button.Content = "!"; }
+        finally { button.IsEnabled = true; }
     }
 }
