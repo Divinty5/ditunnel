@@ -93,10 +93,12 @@ public static class AppExitHistory
     public static AppRunDiagnostics? MatchRun(IEnumerable<AppRunDiagnostics> runs, int pid, long timestamp) =>
         runs.Where(run => run.Pid == pid && run.StartedAt <= timestamp).OrderByDescending(run => run.StartedAt).FirstOrDefault();
 
-    public static string Format(string version, string device, AppExitHistoryEntry[] entries, AppRunDiagnostics? current, DateTimeOffset now, AppDiagnosticEvent[]? errors = null, TimeZoneInfo? zone = null, string platform = "Android")
+    public static string Format(string version, string device, AppExitHistoryEntry[] entries, AppRunDiagnostics? current, DateTimeOffset now, AppDiagnosticEvent[]? errors = null, TimeZoneInfo? zone = null, string platform = "Android", int? androidApiLevel = null)
     {
         zone ??= TimeZoneInfo.Local;
         var text = new StringBuilder($"Отчёт об ошибках\nDi-Tunnel {platform} {version}\nУстройство: {device}\nЧасовой пояс: {zone.Id}\nИстория за 3 дня\n");
+        if (platform == "Android" && androidApiLevel is > 0 and < 30)
+            text.AppendLine("Системная история завершений недоступна на Android ниже 11/API 30. Нулевое число записей не исключает завершений.");
         var history = Merge([], entries, now);
         var abnormal = history.Where(e => RequiresAttention(e.Exit)).ToArray();
         text.AppendLine($"Завершений: {history.Length}; требующих внимания: {abnormal.Length}");
@@ -118,12 +120,14 @@ public static class AppExitHistory
             text.AppendLine("\nТекущий запуск:");
             AppendContext(text, Clean(current, now), zone);
         }
-        var groups = PruneErrors(errors ?? [], now).GroupBy(e => (e.Kind, e.Stage, e.Code, e.ExceptionType)).OrderByDescending(g => g.Max(e => e.Timestamp)).Take(12).ToArray();
+        var groups = PruneErrors(errors ?? [], now).GroupBy(e => (e.Kind, e.Stage, e.Code, e.ExceptionType,
+            MemoryLevel: e.Kind == AppDiagnosticEventKind.MemoryWarning ? e.Count : 0)).OrderByDescending(g => g.Max(e => e.Timestamp)).Take(12).ToArray();
         text.AppendLine($"\nВажные ошибки за 3 дня: {groups.Sum(g => g.Count())}");
         foreach (var group in groups)
         {
             var last = group.Last();
             text.AppendLine($"{AppExitDiagnostics.LocalTime(last.Timestamp, zone)} | {last.Kind} | {last.Stage} | {last.Code}" +
+                MemoryWarningText(last) +
                 (last.ExceptionType is { } type ? $" | {type}" : "") + $" | повторений: {group.Count()}");
         }
         return text.ToString().TrimEnd();
@@ -133,15 +137,25 @@ public static class AppExitHistory
     {
         var memory = run.Events.LastOrDefault(e => e.Memory is not null)?.Memory;
         if (memory is not null)
+        {
             text.AppendLine(memory.TotalMiB > 0
                 ? $"Память МиБ: доступно={memory.AvailableMiB}; managed={memory.ManagedMiB}; PSS приложения={memory.AppPssKiB / 1024}; low={memory.LowMemory}"
                 : $"Память МиБ: managed={memory.ManagedMiB}; RSS={memory.ResidentMiB}");
+            text.AppendLine($"Время снимка памяти: {AppExitDiagnostics.LocalTime(run.Events.Last(e => e.Memory is not null).Timestamp, zone)}");
+        }
         var operation = run.Events.LastOrDefault(e => e.Kind is AppDiagnosticEventKind.ProbeStarted or AppDiagnosticEventKind.ProbeFinished or AppDiagnosticEventKind.ProbeBatchStarted or AppDiagnosticEventKind.ProbeBatchFinished or AppDiagnosticEventKind.VpnStateChanged);
         if (operation is not null)
             text.AppendLine($"Последняя операция: {AppExitDiagnostics.LocalTime(operation.Timestamp, zone)} | {operation.Kind} | {operation.Stage} | {operation.Code}; активно={operation.Running}; лимит={operation.Limit}");
         foreach (var item in run.Events.Where(IsError).TakeLast(2))
-            text.AppendLine($"Контекст: {item.Kind} | {item.Stage} | {item.Code}" + (item.ExceptionType is { } type ? $" | {type}" : ""));
+            text.AppendLine($"Контекст: {AppExitDiagnostics.LocalTime(item.Timestamp, zone)} | {item.Kind} | {item.Stage} | {item.Code}" + MemoryWarningText(item) + (item.ExceptionType is { } type ? $" | {type}" : ""));
     }
+
+    private static string MemoryWarningText(AppDiagnosticEvent item) => item.Kind != AppDiagnosticEventKind.MemoryWarning ? "" :
+        $" | уровень: {item.Count} ({item.Count switch
+        {
+            5 => "RunningModerate", 10 => "RunningLow", 15 => "RunningCritical", 20 => "UiHidden",
+            40 => "Background", 60 => "Moderate", 80 => "Complete", _ => "Unknown"
+        }})";
 
     public static byte[] SerializeBounded(AppExitHistoryState state, DateTimeOffset now)
     {

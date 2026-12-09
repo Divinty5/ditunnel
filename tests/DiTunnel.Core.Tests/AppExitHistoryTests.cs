@@ -87,4 +87,53 @@ public sealed class AppExitHistoryTests
         Assert.Equal("Other", AppExitDiagnostics.ReasonName(13));
         Assert.Equal("PackageUpdated", AppExitDiagnostics.ReasonName(16));
     }
+
+    [Theory]
+    [InlineData("Windows")]
+    [InlineData("Android")]
+    [InlineData("Linux")]
+    public void MemoryWarningsKeepDistinctLevelsAndTimestampedContext(string platform)
+    {
+        var zone = TimeZoneInfo.Utc;
+        AppDiagnosticEvent[] events = [
+            new(Now.AddMinutes(-3), AppDiagnosticEventKind.MemorySample, Memory: new(8000, 3000, 200, false, 100)),
+            new(Now.AddMinutes(-2), AppDiagnosticEventKind.MemoryWarning, Count: 40),
+            new(Now.AddMinutes(-1), AppDiagnosticEventKind.MemoryWarning, Count: 80),
+            new(Now, AppDiagnosticEventKind.MemoryWarning, Count: 80),
+            new(Now, AppDiagnosticEventKind.MemoryWarning, Count: 20)];
+        var run = new AppRunDiagnostics(1, Now.AddHours(-1).ToUnixTimeMilliseconds(), "test", events);
+        var report = AppExitHistory.Format("test", "synthetic", [], run, Now, events, zone, platform);
+        Assert.Contains("Важные ошибки за 3 дня: 3", report);
+        Assert.Contains("уровень: 40 (Background) | повторений: 1", report);
+        Assert.Contains("уровень: 80 (Complete) | повторений: 2", report);
+        Assert.DoesNotContain("UiHidden", report);
+        Assert.Contains("Время снимка памяти: 2026-12-04 11:57:00 +00:00", report);
+        Assert.Contains("Контекст: 2026-12-04 11:59:00 +00:00 | MemoryWarning", report);
+        Assert.Contains("уровень: 80 (Complete)", report);
+        // An unknown/new trim level is preserved numerically, not guessed.
+        var unknown = AppExitHistory.Format("test", "synthetic", [], null, Now,
+            [new(Now, AppDiagnosticEventKind.MemoryWarning, Count: 45)], zone, platform);
+        Assert.Contains("уровень: 45 (Unknown)", unknown);
+    }
+
+    [Theory]
+    [InlineData(29, true)]
+    [InlineData(30, false)]
+    [InlineData(36, false)]
+    public void OldAndroidExplainsMissingSystemExitHistory(int api, bool unsupported)
+    {
+        var report = AppExitHistory.Format("test", "synthetic", [], null, Now, androidApiLevel: api);
+        Assert.Equal(unsupported, report.Contains("Системная история завершений недоступна"));
+    }
+
+    [Fact]
+    public void CachedResourceLimitRemainsActionable()
+    {
+        var exit = new AppExitDiagnostics("Android", "test", Now, 9, ProcessId: 1, Importance: 400);
+        Assert.True(AppExitHistory.RequiresAttention(exit));
+        var report = AppExitHistory.Format("test", "synthetic", [new(exit)], null, Now);
+        Assert.Contains("Завершений: 1; требующих внимания: 1", report);
+        Assert.Contains("Причина завершения: ResourceLimit", report);
+        Assert.DoesNotContain("Фоновых завершений интерфейса", report);
+    }
 }

@@ -18,7 +18,7 @@ public sealed class CachedUiExitTests
         var crash = cached with { ReasonCode = 5 };
         var foreground = cached with { ReasonCode = 3, Importance = 100, ProcessId = 2 };
         var worker = cached with { ReasonCode = 3, ProcessRole = "Probe", ProcessId = 3 };
-        foreach (var actionable in new[] { crash, foreground, worker, cached with { ReasonCode = 17 } })
+        foreach (var actionable in new[] { crash, foreground, worker, cached with { ReasonCode = 9 }, cached with { ReasonCode = 17 } })
             Assert.True(AppExitHistory.RequiresAttention(actionable));
         Assert.False(AppExitHistory.RequiresConservativeProbes(cached));
         Assert.True(AppExitHistory.RequiresConservativeProbes(worker));

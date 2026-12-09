@@ -25,7 +25,8 @@ internal static class AndroidAppExitReport
         get
         {
             TimeZoneInfo.ClearCachedData();
-            lock (Sync) return AppExitHistory.Format(ProbePolicy.VersionFor("Android"), device, exits, current, DateTimeOffset.UtcNow, errors);
+            lock (Sync) return AppExitHistory.Format(ProbePolicy.VersionFor("Android"), device, exits, current, DateTimeOffset.UtcNow, errors,
+                androidApiLevel: (int)global::Android.OS.Build.VERSION.SdkInt);
         }
     }
 
