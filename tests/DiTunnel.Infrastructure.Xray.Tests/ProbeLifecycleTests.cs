@@ -46,11 +46,7 @@ public sealed class ProbeLifecycleTests
     public async Task ActualXrayProbeStartsWithUdpPortOccupiedAndRejectsUdpAssociate()
     {
         if (!OperatingSystem.IsWindows()) return;
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "DiTunnel.sln"))) root = root.Parent;
-        Assert.NotNull(root);
-        var runtime = Path.Combine(root.FullName, ".tools", "xray", "26.6.27", "windows-x64", "xray.exe");
-        Assert.True(File.Exists(runtime));
+        var runtime = XrayTestRuntime.Find();
         // Windows can assign UDP an ephemeral port reserved/excluded for TCP. Reserve
         // a usable TCP number first, then hold its UDP counterpart for the conflict test.
         using var udp = ReserveUdpWithUsableTcpPort();
@@ -58,11 +54,11 @@ public sealed class ProbeLifecycleTests
         var path = Path.Combine(Path.GetTempPath(), "xray-loopback-test-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
-            var configuration = XrayProfileConverter.Convert(new("Synthetic", "VLESS", "vless://11111111-1111-4111-8111-111111111111@192.0.2.1:443?security=none"));
+            var configuration = XrayProfileConverter.Convert(new("Synthetic", "VLESS", "vless://11111111-1111-4111-8111-111111111111@127.0.0.1:443?security=none"));
             var credentials = ProbeSocksCredentials.Create();
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var token = deadline.Token;
-            await File.WriteAllTextAsync(path, configuration.Build("192.0.2.1", false, port, enableSocksUdp: false, proxyCredentials: credentials), token);
+            await File.WriteAllTextAsync(path, configuration.Build("127.0.0.1", false, port, enableSocksUdp: false, proxyCredentials: credentials), token);
             await using var manager = new XrayProcessManager(new XrayOptions
             { ExecutablePath = runtime, WorkingDirectory = Path.GetDirectoryName(runtime)!, ValidateConfigurationBeforeStart = false, ShutdownTimeout = TimeSpan.FromMilliseconds(100) });
             await manager.StartAsync(path, token);

@@ -19,11 +19,7 @@ public sealed class ProcessRoutingRuntimeTests
     private static async Task RunAsync(bool match, bool nameOnly)
     {
         if (!OperatingSystem.IsWindows()) return;
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "DiTunnel.sln"))) root = root.Parent;
-        Assert.NotNull(root);
-        var runtime = Path.Combine(root.FullName, ".tools", "xray", "26.6.27", "windows-x64", "xray.exe");
-        Assert.True(File.Exists(runtime));
+        var runtime = XrayTestRuntime.Find();
         var directory = Path.Combine(Path.GetTempPath(), "ditunnel-process-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));

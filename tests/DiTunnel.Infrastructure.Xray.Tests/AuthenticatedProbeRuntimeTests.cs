@@ -199,15 +199,5 @@ public sealed class AuthenticatedProbeRuntimeTests
     private static XrayProcessManager Manager(string runtime) => new(new XrayOptions
     { ExecutablePath = runtime, WorkingDirectory = Path.GetDirectoryName(runtime)!, ValidateConfigurationBeforeStart = false,
         StartupGracePeriod = TimeSpan.FromMilliseconds(100), ShutdownTimeout = TimeSpan.FromMilliseconds(100) });
-    private static string FindRuntime()
-    {
-        var configured = Environment.GetEnvironmentVariable("DITUNNEL_TEST_XRAY");
-        if (configured is not null) { Assert.True(File.Exists(configured)); return configured; }
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "DiTunnel.sln"))) root = root.Parent;
-        Assert.NotNull(root);
-        var runtime = Path.Combine(root.FullName, ".tools", "xray", "26.11.9", "windows-x64", "xray.exe");
-        Assert.True(OperatingSystem.IsWindows() && File.Exists(runtime), "Set DITUNNEL_TEST_XRAY to the pinned local native runtime.");
-        return runtime;
-    }
+    private static string FindRuntime() => XrayTestRuntime.Find();
 }
