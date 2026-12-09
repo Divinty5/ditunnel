@@ -21,6 +21,8 @@ coverage/
 Avalonia.Designer.HostApp/
 
 # Packages and local tools
+__pycache__/
+*.pyc
 packages/
 .nuget/
 .store/

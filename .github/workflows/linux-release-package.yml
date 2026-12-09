@@ -50,7 +50,7 @@ jobs:
           dpkg-deb --extract "artifacts/linux/release/$filename.deb" artifacts/linux/version-check
           actual=$(artifacts/linux/version-check/usr/lib/ditunnel/ui/Di-Tunnel.Linux --version)
           test "$actual" = "$expected"
-          (cd artifacts/linux/release && sha256sum -c "$filename.deb.sha256" "$filename.run.sha256")
+          (cd artifacts/linux/release && sha256sum -c "$filename.deb.sha256" "$filename.run.sha256" "$filename-installer.zip.sha256")
           echo "filename=$filename" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -60,6 +60,8 @@ jobs:
             artifacts/linux/release/${{ steps.package.outputs.filename }}.deb.sha256
             artifacts/linux/release/${{ steps.package.outputs.filename }}.run
             artifacts/linux/release/${{ steps.package.outputs.filename }}.run.sha256
+            artifacts/linux/release/${{ steps.package.outputs.filename }}-installer.zip
+            artifacts/linux/release/${{ steps.package.outputs.filename }}-installer.zip.sha256
             artifacts/linux/release/source-commit.txt
           if-no-files-found: error
           compression-level: 0

@@ -30,8 +30,9 @@ def build_installer(root, artifact, version, checksum):
     installer = artifact.with_name(f"Di-Tunnel-{version}-linux-amd64.run")
     manifest = json.loads((root / "eng/linux-runtime.json").read_text())
     cache = Path(os.environ.get("DITUNNEL_LINUX_CACHE", str(root / ".tools/linux-runtime")))
-    go = shutil.which("go") or str(cache / manifest["go"]["version"] / "go/bin/go")
-    if not Path(go).is_file():
+    pinned_go = cache / manifest["go"]["version"] / "go/bin/go"
+    go = str(pinned_go) if pinned_go.is_file() else shutil.which("go")
+    if not go or not Path(go).is_file():
         raise RuntimeError("Go is required to build the native GUI installer; prepare the pinned Linux toolchain.")
     stub = root / ".tools/linux-installer/launcher"
     stub.parent.mkdir(parents=True, exist_ok=True)
@@ -115,10 +116,12 @@ def main():
     if args.runtime_directory is None:
         run(sys.executable, root / "scripts/Prepare-LinuxRuntime.py", *(["--test"] if args.test else []))
     verify_runtime(runtime)
+    run(sys.executable, root / "scripts/Prepare-CountryGeoIp.py")
     build = output / "build"
     property_arg = "-p:DITUNNEL_BUILD_ROOT=" + str(build)
     version_arg = "-p:LinuxVersion=" + version
     if args.test:
+        run(sys.executable, "-m", "unittest", "discover", "-s", root / "scripts/tests")
         os.environ["DITUNNEL_TEST_XRAY"] = str(runtime / "xray")
         for project in ("DiTunnel.Core.Tests", "DiTunnel.Infrastructure.Xray.Tests", "DiTunnel.App.Tests", "DiTunnel.Platform.Linux.Tests"):
             run(dotnet, "test", root / "tests" / project / (project + ".csproj"), "-c", "Release", property_arg, version_arg, "--disable-build-servers", "-m:1", "-v:minimal")
