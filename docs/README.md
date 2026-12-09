@@ -1,6 +1,6 @@
 # Документация Di-Tunnel
 
-[Общий предварительный релиз 0.7.3](release-0.7.3.md) объединяет Windows, Android и Linux. [Заметки Android](release-0.7.3-android.md) и [перенос на настольные системы](desktop-0.7.3-porting.md) описывают особенности платформ; [история ошибок](android-crash-history.md) — диагностику и её ограничения.
+[Общий стабильный релиз 0.7.5](release-0.7.5.md) объединяет Windows, Android и Linux. [Заметки Android](release-0.7.3-android.md) и [перенос на настольные системы](desktop-0.7.3-porting.md) описывают особенности платформ; [история ошибок](android-crash-history.md) — диагностику и её ограничения.
 
 [Заметки к 0.7.1](release-0.7.1.md) содержат сведения о пакетах Windows, Android и Ubuntu, результаты и сценарии проверки. [Последний общий выпуск](https://github.com/Divinty5/ditunnel/releases/latest).
 
