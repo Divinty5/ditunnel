@@ -2,12 +2,12 @@
 """Read-only validation of the Linux release artifact and its checksum."""
 import argparse
 import hashlib
-import re
 from pathlib import Path, PurePosixPath
 import subprocess
 import tarfile
 import tempfile
 import xml.etree.ElementTree as ET
+from linux_package_version import debian_version
 
 
 def runtime_path(name):
@@ -24,8 +24,7 @@ def main():
     parser.add_argument("--expected-version", help="expected local test version override")
     args = parser.parse_args()
     version = args.expected_version or ET.parse(Path(__file__).resolve().parent.parent / "Directory.Build.props").findtext(".//LinuxVersion")
-    if not version or not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise RuntimeError("Invalid expected Linux version")
+    package_version = debian_version(version)
     name = f"Di-Tunnel-{version}-linux-amd64.deb"
     if args.package.name != name:
         raise RuntimeError("Unexpected release filename")
@@ -33,7 +32,7 @@ def main():
         digest = hashlib.file_digest(file, "sha256").hexdigest()
     if Path(str(args.package) + ".sha256").read_text().strip() != digest + "  " + name:
         raise RuntimeError("Package checksum mismatch")
-    for field, value in (("Package", "ditunnel"), ("Version", version), ("Architecture", "amd64")):
+    for field, value in (("Package", "ditunnel"), ("Version", package_version), ("Architecture", "amd64")):
         if subprocess.check_output(["dpkg-deb", "--field", args.package, field], text=True).strip() != value:
             raise RuntimeError("Unexpected package " + field)
     binaries = {"./usr/lib/ditunnel/ui/Di-Tunnel.Linux", "./usr/lib/ditunnel/host/DiTunnel.NetworkHost.Linux", "./usr/lib/ditunnel/runtime/xray", "./usr/lib/ditunnel/runtime/ditunnel-awg"}

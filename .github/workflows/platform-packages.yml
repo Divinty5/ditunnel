@@ -2,7 +2,7 @@ name: Platform packages
 
 on:
   push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-*']
   workflow_dispatch:
     inputs:
       release_version:
@@ -51,14 +51,15 @@ jobs:
           INCLUDE_LINUX: ${{ inputs.linux }}
         run: |
           $version = $env:RELEASE_VERSION
+          $pattern = '[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?'
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            if ($env:GITHUB_REF_NAME -cnotmatch '^v(\d+\.\d+\.\d+)$') { throw 'Expected a version tag such as v0.6.14.' }
+            if ($env:GITHUB_REF_NAME -cnotmatch "\Av($pattern)\z") { throw 'Expected a version tag such as v0.7.6 or v0.7.6-wi-fi.2.' }
             if ($version -and $version -ne $Matches[1]) { throw 'Requested version differs from the tag.' }
             $version = $Matches[1]
           } elseif ($env:GITHUB_REF -ne 'refs/heads/main') {
             throw 'Start release builds from main or a version tag.'
           }
-          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Provide a release version such as 0.6.14.' }
+          if ($version -cnotmatch "\A$pattern\z") { throw 'Provide a release version such as 0.7.6 or 0.7.6-wi-fi.2.' }
 
           $props = ([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup
           $versions = @{

@@ -21,7 +21,7 @@ if (-not $assets) { throw 'Укажите хотя бы один пакет дл
 $versions = @($assets | ForEach-Object { $_.Version } | Sort-Object -Unique)
 if ($versions.Count -ne 1) { throw 'Версии выбранных пакетов не совпадают.' }
 $version = $versions[0]
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Версия релиза должна иметь формат major.minor.patch.' }
+if ($version -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?\z') { throw 'Ожидалась версия вида 0.7.6 или 0.7.6-wi-fi.2.' }
 
 function Test-ReleaseFile([string]$Path, [string]$ExpectedName) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Файл не найден: $Path" }
@@ -42,4 +42,4 @@ function Test-ReleaseFile([string]$Path, [string]$ExpectedName) {
 }
 
 foreach ($asset in $assets) { Test-ReleaseFile $asset.Path $asset.Name }
-Write-Host "Файлы проверены для стабильного релиза v$version."
+Write-Host "Файлы проверены для выпуска v$version."

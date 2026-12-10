@@ -73,6 +73,22 @@ func TestPayloadIntegrityAndMetadataBounds(t *testing.T) {
 	}
 }
 
+func TestPrereleaseInstallerKeepsReleaseLabelAndUsesDebianRevision(t *testing.T) {
+	payload := []byte("synthetic DEB payload")
+	hash := sha256.Sum256(payload)
+	meta := metadata{"0.7.6-wi-fi.2", "Di-Tunnel-0.7.6-wi-fi.2-linux-amd64.deb", hex.EncodeToString(hash[:]), int64(len(payload))}
+	parsed, section, err := openPayload(fixture(t, meta, payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed != meta || parsed.debianVersion() != "0.7.6-wi-fi.2-1" {
+		t.Fatalf("unexpected release metadata: %+v", parsed)
+	}
+	if err = copyVerified(section, io.Discard, parsed); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPackagePathIsOneArgumentAndInstallCannotRemovePackages(t *testing.T) {
 	path := "/tmp/synthetic space/;not-a-shell-command.deb"
 	args := packageCommand(path)

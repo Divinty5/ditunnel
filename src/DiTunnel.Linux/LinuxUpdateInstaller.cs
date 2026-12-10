@@ -109,7 +109,7 @@ internal sealed class LinuxUpdateInstaller : IUpdateInstaller
         }) ?? throw new IOException();
         var installed = await query.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
         await query.WaitForExitAsync().ConfigureAwait(false);
-        if (query.ExitCode != 0 || installed != $"installed {expected.Label}")
+        if (query.ExitCode != 0 || !MatchesInstalledVersion(installed, expected))
             throw new UpdateInstallException("Linux не подтвердил установку новой версии Di-Tunnel.");
         try
         {
@@ -117,5 +117,11 @@ internal sealed class LinuxUpdateInstaller : IUpdateInstaller
                 { UseShellExecute = false, ArgumentList = { "--after-update" } }) ?? throw new IOException();
         }
         catch { throw new UpdateInstallException("Пакет установлен. Закройте Di-Tunnel и запустите новую версию."); }
+    }
+
+    internal static bool MatchesInstalledVersion(string installed, ReleaseVersion expected)
+    {
+        var status = $"installed {expected.Label}";
+        return installed == status || (expected.Prerelease is not null && installed == status + "-1");
     }
 }

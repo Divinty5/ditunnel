@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -15,6 +14,7 @@ import tempfile
 import struct
 import zipfile
 import xml.etree.ElementTree as ET
+from linux_package_version import debian_version
 
 
 def digest(path):
@@ -101,14 +101,13 @@ def main():
     parser.add_argument("--test", action="store_true", help="run managed tests and runtime tests")
     parser.add_argument("--runtime-directory", type=Path, help="reuse a previously prepared and verified Linux runtime")
     parser.add_argument("--output", type=Path, help="artifact output directory")
-    parser.add_argument("--version", help="local test version override (major.minor.patch)")
+    parser.add_argument("--version", help="local version override, e.g. 0.7.6 or 0.7.6-wi-fi.2")
     args = parser.parse_args()
     if sys.platform != "linux" or platform.machine() != "x86_64":
         parser.error("Linux amd64 is required")
     root = Path(__file__).resolve().parent.parent
     version = args.version or ET.parse(root / "Directory.Build.props").findtext(".//LinuxVersion")
-    if not version or not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise RuntimeError("Invalid LinuxVersion")
+    package_version = debian_version(version)
     output = (args.output or root / "artifacts/linux/release").resolve()
     output.mkdir(parents=True, exist_ok=True)
     dotnet = str(Path(os.environ["DOTNET_ROOT"]) / "dotnet") if os.environ.get("DOTNET_ROOT") else "dotnet"
@@ -195,7 +194,7 @@ def main():
         app = stage / "usr/lib/ditunnel"
         size = (size - share_identical_runtime_files(app / "ui", app / "host")) // 1024
         dependencies = "libc6 (>= 2.38), libgcc-s1, libstdc++6, libicu74, libssl3t64, zlib1g, libfontconfig1, libfreetype6, libx11-6, libxcb1, libxext6, libxrender1, libxrandr2, libxi6, libxcursor1, libxfixes3, libgl1, libice6, libsm6, libdbus-1-3, libsecret-tools, gnome-keyring, polkitd, pkexec, dbus, systemd, systemd-resolved, iproute2, nftables, apt"
-        (control / "control").write_text(f"Package: ditunnel\nVersion: {version}\nArchitecture: amd64\nSection: net\nPriority: optional\nMaintainer: Di Vinty Interactive <divinty5@users.noreply.github.com>\nInstalled-Size: {size}\nDepends: {dependencies}\nHomepage: https://github.com/Divinty5/ditunnel\nDescription: Di-Tunnel VPN client for Ubuntu 24.04\n Avalonia interface, encrypted profiles, Linux TUN, split tunneling and kill switch.\n Includes self-contained .NET and pinned Xray/AmneziaWG runtimes.\n")
+        (control / "control").write_text(f"Package: ditunnel\nVersion: {package_version}\nArchitecture: amd64\nSection: net\nPriority: optional\nMaintainer: Di Vinty Interactive <divinty5@users.noreply.github.com>\nInstalled-Size: {size}\nDepends: {dependencies}\nHomepage: https://github.com/Divinty5/ditunnel\nDescription: Di-Tunnel VPN client for Ubuntu 24.04\n Avalonia interface, encrypted profiles, Linux TUN, split tunneling and kill switch.\n Includes self-contained .NET and pinned Xray/AmneziaWG runtimes.\n")
         for name in ("preinst", "postinst", "prerm", "postrm"):
             shutil.copyfile(root / "packaging/linux" / name, control / name)
         for path in stage.rglob("*"):

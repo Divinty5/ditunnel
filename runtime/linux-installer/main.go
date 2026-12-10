@@ -23,11 +23,20 @@ import (
 const magic = "DTINST01"
 const maxPayload = int64(1024 * 1024 * 1024)
 
+var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)?$`)
+
 type metadata struct {
 	Version string `json:"version"`
 	Package string `json:"package"`
 	SHA256  string `json:"sha256"`
 	Size    int64  `json:"size"`
+}
+
+func (meta metadata) debianVersion() string {
+	if strings.Contains(meta.Version, "-") {
+		return meta.Version + "-1"
+	}
+	return meta.Version
 }
 
 func openPayload(file *os.File) (metadata, *io.SectionReader, error) {
@@ -63,7 +72,7 @@ func openPayload(file *os.File) (metadata, *io.SectionReader, error) {
 	if err = json.Unmarshal(data, &meta); err != nil {
 		return meta, nil, err
 	}
-	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(meta.Version) ||
+	if !releaseVersion.MatchString(meta.Version) ||
 		meta.Package != "Di-Tunnel-"+meta.Version+"-linux-amd64.deb" ||
 		!regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(meta.SHA256) ||
 		meta.Size < 1 || meta.Size > maxPayload || meta.Size > start-4 {
@@ -238,7 +247,7 @@ func run() int {
 		return 1
 	}
 	installed, err := exec.Command("/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status} ${Version}", "ditunnel:amd64").Output()
-	if err != nil || !bytes.Equal(bytes.TrimSpace(installed), []byte("installed "+meta.Version)) {
+	if err != nil || !bytes.Equal(bytes.TrimSpace(installed), []byte("installed "+meta.debianVersion())) {
 		return fail(msg.failure)
 	}
 	_ = dialog("--info", title, msg.success)

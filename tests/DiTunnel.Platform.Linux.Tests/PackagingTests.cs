@@ -1,3 +1,4 @@
+using DiTunnel.App;
 using DiTunnel.Linux;
 using DiTunnel.Platform.Linux.Desktop;
 
@@ -42,5 +43,18 @@ public sealed class PackagingTests
         Assert.Equal(hash, LinuxUpdateInstaller.ParseChecksum(hash + "  " + name + "\n", name));
         Assert.Throws<InvalidDataException>(() => LinuxUpdateInstaller.ParseChecksum(hash, name));
         Assert.Throws<InvalidDataException>(() => LinuxUpdateInstaller.ParseChecksum(hash + "  " + name + "\n" + hash + "  " + name, name));
+    }
+
+    [Theory]
+    [InlineData("0.7.6", "installed 0.7.6", true)]
+    [InlineData("0.7.6", "installed 0.7.6-1", false)]
+    [InlineData("0.7.6-wi-fi.2", "installed 0.7.6-wi-fi.2-1", true)]
+    [InlineData("0.7.6-wi-fi.2", "installed 0.7.6-wi-fi.2", true)]
+    [InlineData("0.7.6-wi-fi.2", "installed 0.7.6-wi-fi.1-1", false)]
+    [InlineData("0.7.6-wi-fi.2", "unpacked 0.7.6-wi-fi.2-1", false)]
+    public void UpdateConfirmsTheCorrectInstalledDebianVersion(string label, string status, bool expected)
+    {
+        Assert.True(ReleaseVersion.TryParse(label, out var release));
+        Assert.Equal(expected, LinuxUpdateInstaller.MatchesInstalledVersion(status, release));
     }
 }
