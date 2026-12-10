@@ -21,9 +21,10 @@ internal static partial class Program
         if (!OperatingSystem.IsLinux()) { Console.Error.WriteLine("Эта точка входа предназначена для Linux."); return 1; }
         try
         {
+            SharedApp.Platform = AppPlatform.Linux;
             if (args.SequenceEqual(new[] { "--version" }))
             {
-                Console.WriteLine(typeof(Program).Assembly.GetName().Version?.ToString(3));
+                Console.WriteLine(UserSettings.Version);
                 return 0;
             }
             if (geteuid() == 0) { Console.Error.WriteLine("Запускайте интерфейс Di-Tunnel обычным пользователем."); return 1; }
@@ -34,7 +35,6 @@ internal static partial class Program
                 return 0;
             }
             if (args.Any(value => value is not ("--autostart" or "--network-session-development" or "--after-update"))) throw new ArgumentException();
-            SharedApp.Platform = AppPlatform.Linux;
             AppPaths.Configure(paths.ConfigDirectory, paths.DataDirectory, paths.StateDirectory);
             // Serialize profile access even when launches use different state
             // directories but share the same XDG_DATA_HOME.
