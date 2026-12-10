@@ -15,4 +15,8 @@ internal static class AndroidVpnStatePolicy
         if (cached.State == VpnConnectionState.Error && observed.State == VpnConnectionState.Disconnected) return cached;
         return observed;
     }
+
+    // A broadcast can be delivered after a newer network session has updated the snapshot.
+    internal static bool ShouldAcceptServiceReport(VpnConnectionState reported, VpnConnectionState observed) =>
+        reported == observed || reported == VpnConnectionState.Error && observed != VpnConnectionState.Connected;
 }

@@ -3,6 +3,7 @@ using Android.Content;
 using Android.Content.PM;
 using Android.OS;
 using DiTunnel.App;
+using DiTunnel.Platform.Android;
 
 namespace DiTunnel.Android;
 
@@ -36,16 +37,19 @@ public sealed class VpnControlService : Service
         if (OperatingSystem.IsAndroidVersionAtLeast(34)) StartForeground(NotificationId, notification, ForegroundService.TypeSpecialUse);
         else StartForeground(NotificationId, notification);
         Interlocked.Increment(ref commands);
-        _ = ExecuteAsync(intent?.Action, intent?.GetStringExtra(VpnQuickControls.ProfileExtra));
+        _ = ExecuteAsync(intent);
         return StartCommandResult.NotSticky;
     }
-    private async Task ExecuteAsync(string? action, string? key)
+    private async Task ExecuteAsync(Intent? intent)
     {
         try
         {
-            if (action == DiTunnel.Platform.Android.AndroidVpnEngine.KeepAliveAction) await VpnQuickControls.WaitForConnectionOperationAsync();
-            else if (action == VpnQuickControls.RecoverAction) await VpnQuickControls.RecoverAsync();
-            else await VpnQuickControls.ExecuteAsync(action, key);
+            if (intent?.Action == AndroidVpnEngine.KeepAliveAction) await VpnQuickControls.WaitForConnectionOperationAsync();
+            else if (intent?.Action == VpnQuickControls.RecoverAction)
+                await VpnQuickControls.RecoverAsync(
+                    intent.GetIntExtra(DiTunnelVpnService.RecoveryProcessExtra, 0),
+                    intent.GetLongExtra(DiTunnelVpnService.RecoveryNetworkExtra, 0));
+            else await VpnQuickControls.ExecuteAsync(intent?.Action, intent?.GetStringExtra(VpnQuickControls.ProfileExtra));
         }
         finally
         {

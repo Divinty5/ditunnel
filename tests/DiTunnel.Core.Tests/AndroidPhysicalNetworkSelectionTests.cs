@@ -26,6 +26,39 @@ public sealed class AndroidPhysicalNetworkSelectionTests
     }
 
     [Fact]
+    public void ValidatedWifiTakesOverFromMobileAndReturnsToMobileWhenLost()
+    {
+        var mobile = Candidate("mobile", validated: true, isDefault: true) with { IsCurrent = true };
+        var wifi = Candidate("wifi", validated: true) with { IsWifi = true };
+        Assert.Equal("wifi", PhysicalNetworkSelection.Select(new[] { mobile, wifi }));
+        Assert.Equal("mobile", PhysicalNetworkSelection.Select(new[] { mobile }));
+    }
+
+    [Fact]
+    public void UnvalidatedWifiDoesNotDisplaceWorkingMobileInTheBackground()
+    {
+        var mobile = Candidate("mobile", validated: true);
+        var wifi = Candidate("wifi") with { IsWifi = true };
+        Assert.Equal("mobile", PhysicalNetworkSelection.Select(new[] { wifi, mobile }));
+    }
+
+    [Fact]
+    public void CaptivePortalWifiDoesNotDisplaceMobileEvenAsDefault()
+    {
+        var mobile = Candidate("mobile");
+        var wifi = Candidate("wifi", isDefault: true) with { IsWifi = true, CaptivePortal = true };
+        Assert.Equal("mobile", PhysicalNetworkSelection.Select(new[] { wifi, mobile }));
+    }
+
+    [Fact]
+    public void EquivalentNetworksKeepCurrentBindingWhenVpnBecomesDefault()
+    {
+        var candidate = Candidate("new", validated: true);
+        var current = Candidate("current", validated: true) with { IsCurrent = true };
+        Assert.Equal("current", PhysicalNetworkSelection.Select(new[] { candidate, current }));
+    }
+
+    [Fact]
     public void ActiveValidatedVpnCannotBecomeItsOwnUnderlyingNetwork()
     {
         var candidates = new[] { Candidate("vpn", notVpn: false, validated: true, isDefault: true), Candidate("mobile", validated: false) };

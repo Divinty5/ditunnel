@@ -119,7 +119,7 @@ internal static class AndroidXrayProbeRunner
         catch (Java.Lang.Exception) { return false; }
     }
 
-    public static Network? FindPhysicalNetwork(ConnectivityManager manager)
+    public static Network? FindPhysicalNetwork(ConnectivityManager manager, long currentNetworkHandle = 0)
     {
 #pragma warning disable CA1422
         var active = manager.ActiveNetwork;
@@ -130,7 +130,10 @@ internal static class AndroidXrayProbeRunner
                 capabilities?.HasCapability(NetCapability.NotVpn) == true,
                 capabilities?.HasCapability(NetCapability.Internet) == true,
                 capabilities?.HasCapability(NetCapability.Validated) == true,
-                candidate.Equals(active));
+                candidate.Equals(active),
+                capabilities?.HasTransport(TransportType.Wifi) == true,
+                candidate.NetworkHandle == currentNetworkHandle,
+                capabilities?.HasCapability(NetCapability.CaptivePortal) == true);
         }));
 #pragma warning restore CA1422
     }

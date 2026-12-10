@@ -17,6 +17,8 @@ public class ProbeFailureException(string stage, string errorType, string? messa
 // Common result vocabulary and control targets; platform-specific routing stays in each backend.
 public static class ProbePolicy
 {
+    public const string NetworkChangedMessage = "Сеть изменилась. Восстанавливаем VPN…";
+
     public static ServerProbeResult WithAwgHandshake(ServerProbeResult result, ProbeHandshakeDiagnostics? handshake) =>
         handshake is null || result.Diagnostics is not { } diagnostics ? result
             : result with { Diagnostics = diagnostics with { AwgHandshake = handshake } };

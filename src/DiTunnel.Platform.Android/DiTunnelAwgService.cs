@@ -56,16 +56,11 @@ public class DiTunnelAwgService : global::Android.Net.VpnService
         }
         try
         {
-            var manager = GetSystemService(ConnectivityService) as global::Android.Net.ConnectivityManager
-                ?? throw new InvalidOperationException("Сетевой сервис Android недоступен.");
-            var network = AndroidXrayProbeRunner.FindPhysicalNetwork(manager)
-                ?? throw new InvalidOperationException("Нет доступной физической сети.");
+            var networkHandle = data.GetLong("network");
             Progress(VpnStartupStage.AwgTransport);
             runtime = await Task.Run(() => new AndroidAmneziaWgRuntime(data.GetString("configuration")!, data.GetString("probe")!, data.GetString("endpoint")!, fd =>
             {
-                if (!Protect(fd)) return false;
-                using var descriptor = ParcelFileDescriptor.FromFd(fd);
-                network.BindSocket(descriptor.FileDescriptor);
+                if (!Protect(fd) || !AndroidPhysicalNetwork.BindSocket(networkHandle, fd)) return false;
                 Progress(VpnStartupStage.AwgRuntime);
                 return true;
             }), lifetime.Token);

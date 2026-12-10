@@ -58,6 +58,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         {
             if (observed.State == VpnConnectionState.Connected) activeProfile = AndroidVpnRuntimeState.ReadActiveProfile(context);
             SetStatus(observed);
+            if (observed.State == VpnConnectionState.Connected) StartHealthMonitor();
         }
     }
     public ImportedProfile? ActiveProfile => activeProfile;
@@ -69,20 +70,42 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     public event EventHandler<VpnStatus>? StatusChanged;
     // Owned by the foreground control service, independently of an Activity. A fresh
     // native process is started explicitly; Sticky restart is only the OS fallback.
-    public async Task RecoverConnectionAsync()
+    public async Task RecoverConnectionAsync(int requestedProcessId = 0, long boundNetwork = 0)
     {
+        // A handover can arrive while the current session is still being verified,
+        // including verification at the end of a previous handover.
+        Task operation;
+        lock (connectionLock)
+            operation = (recoveryCancellation is null ? pendingCompletion?.Task : recoveryTask) ?? Task.CompletedTask;
+        await operation;
         RefreshRuntimeState();
-        if (status.State == VpnConnectionState.Connected || !AndroidVpnRuntimeState.ServiceOwnsRecovery(context)) return;
+        if (!AndroidVpnRuntimeState.ServiceOwnsRecovery(context) || status.State == VpnConnectionState.Disconnecting) return;
+        if (boundNetwork == 0 && status.State == VpnConnectionState.Connected) return;
+        if (!RecoveryRequestIsCurrent(requestedProcessId, boundNetwork)) return;
         using var permission = global::Android.Net.VpnService.Prepare(context);
         if (permission is not null)
         {
             SetStatus(new(VpnConnectionState.Error, "Откройте Di-Tunnel и подтвердите разрешение на VPN."));
             return;
         }
-        activeProfile ??= AndroidVpnRuntimeState.ReadActiveProfile(context);
-        BeginRecovery();
+        if (AndroidVpnRuntimeState.ReadActiveProfile(context) is not { } profile) return;
+        activeProfile = profile;
+        BeginRecovery(requestedProcessId, boundNetwork);
         var recovery = recoveryTask;
         if (recovery is not null) await recovery;
+    }
+
+    private bool RecoveryRequestIsCurrent(int requestedProcessId, long boundNetwork)
+    {
+        if (requestedProcessId != 0 && (AndroidVpnRuntimeState.ProcessId(context) != requestedProcessId ||
+            !AndroidVpnRuntimeState.ServiceOwnsRecovery(context))) return false;
+        if (boundNetwork == 0) return true;
+        try
+        {
+            return context.GetSystemService(Context.ConnectivityService) is ConnectivityManager manager &&
+                AndroidXrayProbeRunner.FindPhysicalNetwork(manager, boundNetwork)?.NetworkHandle != boundNetwork;
+        }
+        catch (Java.Lang.Exception) { return false; }
     }
     private Task? recoveryTask;
     public void RefreshNotification()
@@ -521,7 +544,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         return HasAvailablePhysicalNetwork();
     }
 
-    private void BeginRecovery()
+    private void BeginRecovery(int requestedProcessId = 0, long boundNetwork = 0)
     {
         lock (connectionLock)
         {
@@ -529,33 +552,44 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
             if (profile is null || recoveryCancellation is not null || pendingConnection is not null || disposed) return;
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             recoveryCancellation = cancellation;
-            recoveryTask = RecoverAndClearAsync(profile, cancellation);
+            recoveryTask = RecoverAndClearAsync(profile, requestedProcessId, boundNetwork, cancellation);
         }
     }
 
-    private async Task RecoverAndClearAsync(ImportedProfile profile, CancellationTokenSource cancellation)
+    private async Task RecoverAndClearAsync(ImportedProfile profile, int requestedProcessId, long boundNetwork, CancellationTokenSource cancellation)
     {
-        try { await RecoverAsync(profile, cancellation.Token); }
+        try { await RecoverAsync(profile, requestedProcessId, boundNetwork, cancellation.Token); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception error) { SetConnectionFailure(profile, error, cancellation.Token); }
         finally
         {
-            if (ReferenceEquals(recoveryCancellation, cancellation)) recoveryCancellation = null;
-            cancellation.Dispose();
+            lock (connectionLock)
+            {
+                if (ReferenceEquals(recoveryCancellation, cancellation)) recoveryCancellation = null;
+                cancellation.Dispose();
+            }
         }
     }
 
-    private async Task RecoverAsync(ImportedProfile profile, CancellationToken cancellationToken)
+    private async Task RecoverAsync(ImportedProfile profile, int requestedProcessId, long boundNetwork, CancellationToken cancellationToken)
     {
         await lifecycle.WaitAsync(cancellationToken);
-        using var operation = BeginConnection(cancellationToken);
         try
         {
-            StopHealthMonitor();
-            try { await StopCoreAsync(CancellationToken.None); } catch { AndroidVpnRuntimeState.TerminateVpnProcess(context); }
-            await ConnectWithRetriesAsync(profile, operation.Token, recovering: true);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!RecoveryRequestIsCurrent(requestedProcessId, boundNetwork)) return;
+            using var operation = BeginConnection(cancellationToken);
+            try
+            {
+                StopHealthMonitor();
+                if (boundNetwork != 0)
+                    SetStatus(new(VpnConnectionState.Reconnecting, ProbePolicy.NetworkChangedMessage));
+                try { await StopCoreAsync(CancellationToken.None); } catch { AndroidVpnRuntimeState.TerminateVpnProcess(context); }
+                await ConnectWithRetriesAsync(profile, operation.Token, recovering: true);
+            }
+            finally { EndConnection(operation); }
         }
-        finally { EndConnection(operation); lifecycle.Release(); }
+        finally { lifecycle.Release(); }
     }
 
     private async Task WaitForAvailablePhysicalNetworkAsync(CancellationToken cancellationToken)
@@ -575,16 +609,19 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
 
     private void CancelRecovery()
     {
-        recoveryCancellation?.Cancel();
-        recoveryCancellation = null;
+        lock (connectionLock)
+        {
+            recoveryCancellation?.Cancel();
+            recoveryCancellation = null;
+        }
     }
 
     private void OnServiceStatusReceived(object? sender, VpnStatus value)
     {
         if (pendingConnection is not null || status.State is VpnConnectionState.Connecting or VpnConnectionState.Disconnecting) return;
+        if (!AndroidVpnStatePolicy.ShouldAcceptServiceReport(value.State, AndroidVpnRuntimeState.ReadStatus(context).State)) return;
         if (value.State == VpnConnectionState.Connected)
         {
-            if (!AndroidVpnRuntimeState.IsVpnProcessRunning(context)) return;
             if (status.State == VpnConnectionState.Connected) return;
             activeProfile = AndroidVpnRuntimeState.ReadActiveProfile(context) ?? activeProfile;
             SetStatus(value);
@@ -621,7 +658,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     private sealed class PhysicalNetworkCallback(Action changed) : ConnectivityManager.NetworkCallback
     {
         private readonly object gate = new();
-        private readonly HashSet<int> availableNetworks = [];
+        private readonly HashSet<long> availableNetworks = [];
 
         public bool HasAvailableNetwork
         {
@@ -637,7 +674,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
 
         public override void OnLost(global::Android.Net.Network network)
         {
-            lock (gate) availableNetworks.Remove(network.GetHashCode());
+            lock (gate) availableNetworks.Remove(network.NetworkHandle);
             changed();
         }
 
@@ -645,11 +682,12 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         {
             var available = PhysicalNetworkSelection.CanUse(
                 capabilities.HasCapability(NetCapability.NotVpn),
-                capabilities.HasCapability(NetCapability.Internet));
+                capabilities.HasCapability(NetCapability.Internet),
+                capabilities.HasCapability(NetCapability.CaptivePortal));
             lock (gate)
             {
-                if (available) availableNetworks.Add(network.GetHashCode());
-                else availableNetworks.Remove(network.GetHashCode());
+                if (available) availableNetworks.Add(network.NetworkHandle);
+                else availableNetworks.Remove(network.NetworkHandle);
             }
             changed();
         }

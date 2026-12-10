@@ -16,7 +16,8 @@ internal static class VpnQuickControls
     public const string ToggleAction = "com.divintyinteractive.ditunnel.control.TOGGLE";
     public const string SelectAction = "com.divintyinteractive.ditunnel.control.SELECT";
     public const string RecoverAction = "com.divintyinteractive.ditunnel.control.RECOVER";
-    public static Task RecoverAsync() => engine.RecoverConnectionAsync();
+    public static Task RecoverAsync(int requestedProcessId = 0, long boundNetwork = 0) =>
+        engine.RecoverConnectionAsync(requestedProcessId, boundNetwork);
     internal static Task WaitForConnectionOperationAsync() => engine.WaitForConnectionOperationAsync();
     internal static bool CanRecoverAfterSystemStop => engine.CanRecoverAfterSystemStop;
     public const string ProfileExtra = "profile_key";

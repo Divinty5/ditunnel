@@ -30,21 +30,24 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
     public const string ActionStart = "com.divintyinteractive.ditunnel.action.START_VPN";
     public const string ActionStop = "com.divintyinteractive.ditunnel.action.STOP_VPN";
     public const string ActionRefreshNotification = "com.divintyinteractive.ditunnel.action.REFRESH_NOTIFICATION";
+    public const string RecoveryProcessExtra = "vpn_recovery_pid";
+    public const string RecoveryNetworkExtra = "vpn_recovery_network";
     private const string NotificationChannelId = "ditunnel_vpn";
     private const int NotificationId = 1107;
     private readonly SemaphoreSlim lifecycle = new(1, 1);
     private ParcelFileDescriptor? tunnel;
     private XrayDialerController? dialerController;
-    private bool xrayRunning;
+    private volatile bool xrayRunning;
     private AndroidAwgBridgeClient? amneziaRuntime;
     private Intent? startIntent;
     private CancellationTokenSource? starting;
-    private bool stopRequested;
+    private volatile bool stopRequested;
     private int restarting;
-    private int physicalNetworkId;
+    private long physicalNetworkHandle;
     private PhysicalNetworkMonitor? networkMonitor;
     private WakeRelay? wakeRelay;
     private SocketDiagnosticsReceiver? socketDiagnosticsReceiver;
+    private readonly object networkEvaluationGate = new();
     private CancellationTokenSource? networkEvaluation;
     private bool OwnsRecovery => !stopRequested;
     private VpnStartupStage startupStage;
@@ -178,7 +181,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             Stage(VpnStartupStage.Profile);
             var isAmneziaWg = AmneziaWgProfileConverter.IsAmneziaWg(request.Profile);
             var profileConfiguration = isAmneziaWg
-                ? await StartAmneziaWgAsync(request.Profile, starting.Token)
+                ? await StartAmneziaWgAsync(request.Profile, physicalNetwork, starting.Token)
                 : XrayProfileConverter.Convert(request.Profile);
             profileConfiguration = profileConfiguration.WithIpv4Only(request.Ipv4Only);
             starting.Token.ThrowIfCancellationRequested();
@@ -212,7 +215,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
                 ?? throw new InvalidOperationException("Android не создал TUN-интерфейс.");
             if (!SetUnderlyingNetworks([physicalNetwork]))
                 throw new AndroidProbeException("TUN", "Connection");
-            physicalNetworkId = physicalNetwork.GetHashCode();
+            physicalNetworkHandle = physicalNetwork.NetworkHandle;
 
             dialerController = new XrayDialerController(this, physicalNetwork.NetworkHandle);
             global::LibXray.LibXray.RegisterDialerController(dialerController);
@@ -276,7 +279,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
     }
 
     private global::Android.Net.Network? PhysicalNetwork() => GetSystemService(ConnectivityService) is global::Android.Net.ConnectivityManager manager
-        ? AndroidXrayProbeRunner.FindPhysicalNetwork(manager) : null;
+        ? AndroidXrayProbeRunner.FindPhysicalNetwork(manager, physicalNetworkHandle) : null;
 
     private void StartNetworkMonitor()
     {
@@ -290,9 +293,14 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
 
     private void ScheduleNetworkEvaluation()
     {
-        networkEvaluation?.Cancel();
-        networkEvaluation = new CancellationTokenSource();
-        _ = EvaluateNetworkAsync(networkEvaluation.Token);
+        lock (networkEvaluationGate)
+        {
+            if (!OwnsRecovery) return;
+            networkEvaluation?.Cancel();
+            networkEvaluation?.Dispose();
+            networkEvaluation = new CancellationTokenSource();
+            _ = EvaluateNetworkAsync(networkEvaluation.Token);
+        }
     }
 
     private async Task EvaluateNetworkAsync(CancellationToken token)
@@ -301,43 +309,57 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
         {
             await Task.Delay(300, token);
             if (!OwnsRecovery || !xrayRunning) return;
-            var current = PhysicalNetwork();
-            if ((current?.GetHashCode() ?? 0) == physicalNetworkId) return;
+            var boundNetwork = physicalNetworkHandle;
+            if (PhysicalNetwork()?.NetworkHandle == boundNetwork) return;
             // Existing QUIC/UDP sockets remain bound to the old network. Updating
             // Android's VPN metadata cannot migrate them; recreate the native session.
-            await RestartForRecoveryAsync();
+            await RestartForRecoveryAsync(boundNetwork);
         }
         catch (System.OperationCanceledException) { }
-        catch { if (OwnsRecovery) await RestartForRecoveryAsync(); }
+        catch (Java.Lang.Exception error) { global::Android.Util.Log.Warn("DiTunnelVpn", error.GetType().Name); }
     }
 
-    private async Task RestartForRecoveryAsync()
+    private async Task RestartForRecoveryAsync(long boundNetwork = 0)
     {
-        if (!OwnsRecovery || Interlocked.Exchange(ref restarting, 1) != 0) return;
-        AndroidVpnRuntimeState.SetRecovering(this);
-        AndroidVpnServiceBridge.PublishRecovering(this);
-        UpdateNotification("Восстанавливаем VPN…");
+        var tunnelFailed = boundNetwork == 0;
+        if (!OwnsRecovery || (tunnelFailed && Interlocked.Exchange(ref restarting, 1) != 0)) return;
         // Keep this foreground process alive while offline. Killing it here relied on
         // vendor Sticky restart scheduling and could leave recovery waiting forever.
         // The independent foreground controller waits for physical network callbacks,
         // sends STOP, and starts a fresh native process without an Activity.
         try
         {
+            // A live tunnel stays published until the controller accepts the handover.
+            if (tunnelFailed)
+            {
+                AndroidVpnRuntimeState.SetRecovering(this);
+                AndroidVpnServiceBridge.PublishRecovering(this);
+                UpdateNotification("Восстанавливаем VPN…");
+            }
             StartForegroundService(new Intent().SetComponent(new ComponentName(PackageName!,
                 "com.divintyinteractive.ditunnel.VpnControlService"))
-                .SetAction("com.divintyinteractive.ditunnel.control.RECOVER"));
+                .SetAction("com.divintyinteractive.ditunnel.control.RECOVER")
+                .PutExtra(RecoveryProcessExtra, global::Android.OS.Process.MyPid())
+                .PutExtra(RecoveryNetworkExtra, boundNetwork));
         }
         catch
         {
-            Interlocked.Exchange(ref restarting, 0);
+            if (tunnelFailed) Interlocked.Exchange(ref restarting, 0);
             await Task.Delay(2000);
-            if (OwnsRecovery) _ = RestartForRecoveryAsync();
+            if (!OwnsRecovery) return;
+            if (tunnelFailed) _ = RestartForRecoveryAsync();
+            else ScheduleNetworkEvaluation();
         }
     }
 
     private void StopNetworkMonitor()
     {
-        networkEvaluation?.Cancel();
+        lock (networkEvaluationGate)
+        {
+            networkEvaluation?.Cancel();
+            networkEvaluation?.Dispose();
+            networkEvaluation = null;
+        }
         if (networkMonitor is not null && GetSystemService(ConnectivityService) is global::Android.Net.ConnectivityManager manager)
         {
             try { manager.UnregisterNetworkCallback(networkMonitor); } catch (Java.Lang.IllegalArgumentException) { }
@@ -363,14 +385,11 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
         }
     }
 
-    private async Task<XrayProfileConfiguration> StartAmneziaWgAsync(DiTunnel.Core.Profiles.ImportedProfile profile, CancellationToken cancellationToken)
+    private async Task<XrayProfileConfiguration> StartAmneziaWgAsync(DiTunnel.Core.Profiles.ImportedProfile profile,
+        global::Android.Net.Network network, CancellationToken cancellationToken)
     {
         Stage(VpnStartupStage.Endpoint);
         var configuration = AmneziaWgProfileConverter.Convert(profile);
-        var manager = GetSystemService(ConnectivityService) as global::Android.Net.ConnectivityManager
-            ?? throw new InvalidOperationException("Сетевой сервис Android недоступен.");
-        var network = AndroidXrayProbeRunner.FindPhysicalNetwork(manager)
-            ?? throw new InvalidOperationException("Нет доступной физической сети.");
         var endpoint = IPAddress.TryParse(configuration.ServerHost, out var ip) ? ip : null;
         if (endpoint is null)
         {
@@ -387,10 +406,8 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
         }
         if (endpoint is null) throw new InvalidOperationException("Не удалось определить IP-адрес VPN-сервера.");
         cancellationToken.ThrowIfCancellationRequested();
-        SetUnderlyingNetworks([network]);
-        physicalNetworkId = network.GetHashCode();
         Stage(VpnStartupStage.AwgTransport);
-        amneziaRuntime = new AndroidAwgBridgeClient(this, configuration, endpoint.ToString(), Stage);
+        amneziaRuntime = new AndroidAwgBridgeClient(this, configuration, endpoint.ToString(), network.NetworkHandle, Stage);
         amneziaRuntime.Disconnected += () =>
         {
             if (stopRequested) return;

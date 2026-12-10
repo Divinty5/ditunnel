@@ -14,6 +14,7 @@ internal sealed class AndroidAwgBridgeClient : IDisposable, IAsyncDisposable
     private readonly Context context;
     private readonly AmneziaWgProfileConfiguration configuration;
     private readonly string endpoint;
+    private readonly long networkHandle;
     private readonly string username = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
     private readonly string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly Action<VpnStartupStage> progress;
@@ -30,11 +31,13 @@ internal sealed class AndroidAwgBridgeClient : IDisposable, IAsyncDisposable
     private ProbeAwgTransportDiagnostics? transportDiagnostics;
     public ProbeHandshakeDiagnostics? Handshake => started.Task.IsCompletedSuccessfully ? new(true, HandshakeMilliseconds, transportDiagnostics) : null;
 
-    public AndroidAwgBridgeClient(Context context, AmneziaWgProfileConfiguration configuration, string endpoint, Action<VpnStartupStage> progress, bool probe = false)
+    public AndroidAwgBridgeClient(Context context, AmneziaWgProfileConfiguration configuration, string endpoint, long networkHandle,
+        Action<VpnStartupStage> progress, bool probe = false)
     {
         this.context = context;
         this.configuration = configuration;
         this.endpoint = endpoint;
+        this.networkHandle = networkHandle;
         this.progress = progress;
         this.probe = probe;
         connection = new Connection(this);
@@ -71,6 +74,7 @@ internal sealed class AndroidAwgBridgeClient : IDisposable, IAsyncDisposable
             var data = new Bundle();
             data.PutString("configuration", configuration.BuildProxyRuntimeConfiguration(endpoint, username, password));
             data.PutString("endpoint", endpoint);
+            data.PutLong("network", networkHandle);
             data.PutString("probe", configuration.HandshakeProbeAddress().ToString());
             message.Data = data;
             target.Send(message);

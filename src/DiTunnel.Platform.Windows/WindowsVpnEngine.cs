@@ -28,7 +28,6 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
     private IPAddress? reconnectServerAddress;
     private CancellationTokenSource reconnectCancellation = new();
     private readonly SemaphoreSlim physicalNetworkAvailable = new(0, 1);
-    private int? physicalInterfaceIndex;
     private int exhaustedRecoveryArmed;
     private bool connectionAttemptRunning;
     private ConnectionAttemptHistory? attemptHistory;
@@ -346,8 +345,6 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         {
             if (System.Text.RegularExpressions.Regex.IsMatch(line, "^(STAGE_[A-Z_]+|DNS_(INTERFACE|NRPT)_READY|TUNNEL_INTERFACE_[0-9]+|PHYSICAL_INTERFACE_[0-9]+|SPLIT_ADDRESS_[0-9a-fA-F:.]+|ERROR_[A-Za-z0-9_-]+|TAKEOVER_OTHER_VPN|CORPORATE_DNS_PRESERVED|PROBE_WARNING|PROBE_EXCEPTION_[A-Za-z0-9_]+|PROBE_SOCKET_[0-9]+|CONNECTED|STOPPED|CANCELLED)$"))
                 await AppendDiagnosticAsync(logPath, line);
-            if (line.StartsWith("PHYSICAL_INTERFACE_", StringComparison.Ordinal) && int.TryParse(line[19..], out var physicalIndex))
-                physicalInterfaceIndex = physicalIndex;
             if (protection is not null && line.StartsWith("TUNNEL_INTERFACE_", StringComparison.Ordinal) && uint.TryParse(line[17..], out var interfaceIndex))
             {
                 try
@@ -432,7 +429,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                 case "ERROR_NETWORK_ACCESS_DENIED": error = "Windows блокирует трафик через Di-Tunnel (код 10013). Проверьте kill switch другого VPN и правила сетевой защиты. Подключение отменено; маршруты будут восстановлены."; break;
                 case "ERROR_PROBE_ROUTE": error = "Контрольный маршрут проходит вне Di-Tunnel. Подключение отменено; маршруты будут восстановлены."; break;
                 case "ERROR_NO_PHYSICAL_UPSTREAM": error = "Не найден активный физический интернет-интерфейс для переключения с другого VPN."; break;
-                case "ERROR_NETWORK_CHANGED": recoveryReason = VpnRecoveryReason.NetworkChanged; error = "Сетевой адаптер отключён. Ожидаем восстановления сети."; break;
+                case "ERROR_NETWORK_CHANGED": recoveryReason = VpnRecoveryReason.NetworkChanged; error = ProbePolicy.NetworkChangedMessage; break;
                 case "ERROR_CLEANUP": cleanupFailed = true; error = "Не удалось полностью восстановить сеть. Запустите scripts/Repair-DiTunnelNetwork.ps1 от администратора."; break;
                 case "ERROR_TUN": error ??= "Не удалось настроить TUN или проверить соединение с сервером."; break;
             }
@@ -469,7 +466,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         }
         ready.TrySetException(xrayReason != XrayStartupReason.Unknown ? new XrayStartupException(xrayReason) : new InvalidOperationException(error ?? "Сетевой модуль завершился до подключения."));
         if (wasConnected && !stopping && recoveryReason != VpnRecoveryReason.None)
-            Publish(VpnConnectionState.Reconnecting, error ?? "Сеть изменилась. Восстанавливаем VPN…");
+            Publish(VpnConnectionState.Reconnecting, error ?? ProbePolicy.NetworkChangedMessage);
         else if (error is not null || !stopping)
             Publish(VpnConnectionState.Error, error ?? "Туннель завершился. Подключитесь заново.");
         else Publish(VpnConnectionState.Disconnected, "VPN отключён. Сетевой модуль подтвердил восстановление сети.");
@@ -529,7 +526,8 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
     private void OnNetworkChanged(object? sender, EventArgs args)
     {
         if (!HasPhysicalNetwork() || physicalNetworkAvailable.CurrentCount != 0) return;
-        try { physicalNetworkAvailable.Release(); } catch (ObjectDisposedException) { }
+        try { physicalNetworkAvailable.Release(); }
+        catch (Exception error) when (error is ObjectDisposedException or SemaphoreFullException) { }
     }
 
     private async Task WaitForPhysicalNetworkAsync(CancellationToken cancellationToken)
@@ -546,7 +544,6 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             return NetworkInterface.GetAllNetworkInterfaces().Any(network =>
                 network.OperationalStatus == OperationalStatus.Up
                 && network.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
-                && (physicalInterfaceIndex is null || network.GetIPProperties().GetIPv4Properties()?.Index == physicalInterfaceIndex)
                 && network.GetIPProperties().GatewayAddresses.Any(gateway =>
                     gateway.Address.AddressFamily == AddressFamily.InterNetwork
                     && !gateway.Address.Equals(IPAddress.Any)));
@@ -567,7 +564,6 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         CancelReconnect();
         reconnectProfile = null;
         reconnectServerAddress = null;
-        physicalInterfaceIndex = null;
         await gate.WaitAsync(cancellationToken);
         try
         {

@@ -33,4 +33,14 @@ public sealed class AndroidVpnStatePolicyTests
         var connected = new VpnStatus(VpnConnectionState.Connected, DelayMilliseconds: 30);
         Assert.Same(connected, AndroidVpnStatePolicy.Reconcile(connected, new(VpnConnectionState.Connected), false));
     }
+
+    [Theory]
+    [InlineData(VpnConnectionState.Reconnecting, VpnConnectionState.Connected, false)]
+    [InlineData(VpnConnectionState.Disconnected, VpnConnectionState.Connected, false)]
+    [InlineData(VpnConnectionState.Error, VpnConnectionState.Connected, false)]
+    [InlineData(VpnConnectionState.Reconnecting, VpnConnectionState.Reconnecting, true)]
+    [InlineData(VpnConnectionState.Connected, VpnConnectionState.Connected, true)]
+    [InlineData(VpnConnectionState.Error, VpnConnectionState.Disconnected, true)]
+    public void DelayedServiceReportCannotReplaceCurrentConnection(VpnConnectionState reported, VpnConnectionState observed, bool expected)
+        => Assert.Equal(expected, AndroidVpnStatePolicy.ShouldAcceptServiceReport(reported, observed));
 }

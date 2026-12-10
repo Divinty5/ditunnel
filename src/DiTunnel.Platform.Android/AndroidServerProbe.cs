@@ -161,7 +161,7 @@ public sealed class AndroidServerProbe(Context context) : IProgressiveServerProb
                 stage = "AmneziaWG";
                 // A dedicated probe process cannot stop or replace the active AWG helper.
                 // It owns no TUN: only this test traffic goes through its SOCKS/netstack.
-                await using var bridge = new AndroidAwgBridgeClient(context, configuration, address, _ => { }, probe: true);
+                await using var bridge = new AndroidAwgBridgeClient(context, configuration, address, network.NetworkHandle, _ => { }, probe: true);
                 await bridge.StartAsync(timeout.Token);
                 // An authenticated handshake alone does not verify HTTPS/data forwarding.
                 stage = "HTTPS";

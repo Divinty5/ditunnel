@@ -228,15 +228,16 @@ public sealed class TunnelHostTests
     }
 
     [Theory]
-    [InlineData("192.0.2.1", "192.0.2.6")]
-    [InlineData("192.0.2.2", "192.0.2.5")]
-    public async Task NetworkLossPreservesProtectionAcrossRollback(string gateway, string address)
+    [InlineData(2u, "192.0.2.1", "192.0.2.6")]
+    [InlineData(2u, "192.0.2.2", "192.0.2.5")]
+    [InlineData(3u, "192.0.2.1", "192.0.2.5")]
+    public async Task UplinkChangePreservesProtectionAcrossRollback(uint interfaceIndex, string gateway, string address)
     {
         await using var fixture = new Fixture(protection: true);
         await File.WriteAllTextAsync(fixture.Options.ProtectionReady!, "READY");
         using var host = fixture.Start();
         await ReadUntilAsync(host, "CONNECTED");
-        fixture.Network.Uplink = new(2, gateway, address);
+        fixture.Network.Uplink = new(interfaceIndex, gateway, address);
         var events = await DrainAsync(host);
         Assert.Contains("ERROR_NETWORK_CHANGED", events);
         Assert.Contains("STOPPED", events);
