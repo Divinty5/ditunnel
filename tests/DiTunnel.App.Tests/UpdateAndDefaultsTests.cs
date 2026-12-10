@@ -15,12 +15,15 @@ public sealed class UpdateAndDefaultsTests
             File.WriteAllText(path, "{\"CheckForUpdatesAutomatically\":true}");
             var settings = UserSettings.Load(path);
             Assert.False(settings.InstallUpdatesAutomatically);
+            Assert.True(settings.OnlyStableUpdates);
             Assert.False(settings.SplitTunnelDefaultsApplied);
             Assert.True(settings.ApplySplitTunnelDefaults([new("outlook.exe", "Outlook")]));
             settings.InstallUpdatesAutomatically = true;
+            settings.OnlyStableUpdates = false;
             settings.Save(path);
             var reloaded = UserSettings.Load(path);
             Assert.True(reloaded.InstallUpdatesAutomatically);
+            Assert.False(reloaded.OnlyStableUpdates);
             Assert.True(reloaded.SplitTunnelDefaultsApplied);
             Assert.Equal(SplitTunnelMode.BypassSelected, reloaded.SplitTunnelMode);
             Assert.Equal(new[] { "outlook.exe" }, reloaded.BypassSplitTunnelProcesses);
@@ -136,6 +139,36 @@ public sealed class UpdateAndDefaultsTests
         await reopenedVm.ShutdownAsync();
     }
 
+    [Fact]
+    public async Task BothViewsSeeDownloadProgressAndSettingsReplaceItWithTheCurrentFailure()
+    {
+        var download = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var installer = new Installer { DownloadResult = download.Task };
+        var vm = new MainViewModel(null, new EmptyStore());
+        vm.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(MainViewModel.Notice) && vm.Notice == "Загрузка обновления: 42%")
+                reported.TrySetResult();
+        };
+        var update = UpdateFlow.CheckCoreAsync(vm, true, new UserSettings { InstallUpdatesAutomatically = true }, installer,
+            () => Task.FromResult(new ReleaseCheckResult("Update", Release)), (_, _) => throw new InvalidOperationException());
+        try
+        {
+            Assert.Equal("Загружаем обновление…", UpdateFlow.Status);
+            installer.Progress!.Report(42);
+            await reported.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(vm.Notice, UpdateFlow.Status);
+        }
+        finally
+        {
+            download.SetException(new UpdateInstallException("Ошибка загрузки"));
+            await update;
+            await vm.ShutdownAsync();
+        }
+        Assert.Equal("Ошибка загрузки", UpdateFlow.Status);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -162,8 +195,9 @@ public sealed class UpdateAndDefaultsTests
     {
         public int Downloads, Launches;
         public bool Fail;
+        public IProgress<int>? Progress { get; private set; }
         public Task<string> DownloadAsync(AppRelease release, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
-        { Downloads++; return Fail ? Task.FromException<string>(new IOException()) : DownloadResult; }
+        { Downloads++; Progress = progress; return Fail ? Task.FromException<string>(new IOException()) : DownloadResult; }
         public Task LaunchAsync(string path)
         {
             Assert.Equal("checked-installer.exe", path);

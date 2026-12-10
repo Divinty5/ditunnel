@@ -78,7 +78,7 @@ public static class Dialogs
         var completion = new TaskCompletionSource<string?>();
         var panel = new StackPanel { Spacing = 16 };
         panel.Children.Add(new TextBlock { Text = L.T("Доступно обновление"), FontSize = 22, FontWeight = FontWeight.SemiBold });
-        panel.Children.Add(Label($"Доступна версия {ReleaseChecker.FormatVersion(release.Version)}. Установленная версия: {UserSettings.Version}."));
+        panel.Children.Add(Label($"Доступна версия {release.VersionLabel}. Установленная версия: {UserSettings.Version}."));
         panel.Children.Add(Label(canInstall
             ? "Установщик будет загружен и проверен по SHA-256. Перед его запуском VPN будет отключён."
             : "Нет совместимого установщика или файла SHA-256. Откройте GitHub в настройках, в разделе «Обновления»."));

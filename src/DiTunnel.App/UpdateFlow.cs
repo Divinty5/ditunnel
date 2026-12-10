@@ -7,25 +7,41 @@ namespace DiTunnel.App;
 public static class UpdateFlow
 {
     private static readonly SemaphoreSlim UpdateGate = new(1, 1);
-    internal static Func<Task<ReleaseCheckResult>> CheckRelease { get; set; } = () => ReleaseChecker.CheckAsync();
+    internal static Func<bool, Task<ReleaseCheckResult>> CheckRelease { get; set; } = onlyStable => ReleaseChecker.CheckAsync(onlyStable);
+    internal static string Status { get; private set; } = "";
+    internal static event Action? StatusChanged;
+
+    private static void SetStatus(string message)
+    {
+        Status = message;
+        StatusChanged?.Invoke();
+    }
 
     public static Task<string> CheckAsync(ContentControl owner, MainViewModel vm, bool manual, Action? afterLaunch = null) =>
         CheckCoreAsync(vm, manual, UserSettings.Current, App.UpdateInstaller,
-            CheckRelease, (release, canInstall) => Dialogs.AskUpdate(owner, release, canInstall), afterLaunch);
+            () => CheckRelease(UserSettings.Current.OnlyStableUpdates),
+            (release, canInstall) => Dialogs.AskUpdate(owner, release, canInstall), afterLaunch);
 
     internal static async Task<string> CheckCoreAsync(MainViewModel vm, bool manual, UserSettings settings, IUpdateInstaller? installer,
         Func<Task<ReleaseCheckResult>> check, Func<AppRelease, bool, Task<string?>> prompt, Action? afterLaunch = null)
     {
-        if (installer is null) return "Автообновление недоступно на этой платформе.";
         if (!UpdateGate.Wait(0)) return "Проверка или установка обновления уже выполняется.";
-        try { return await RunUpdateAsync(vm, manual, settings, installer, check, prompt, afterLaunch); }
+        try
+        {
+            var message = installer is null ? "Автообновление недоступно на этой платформе."
+                : await RunUpdateAsync(vm, manual, settings, installer, check, prompt, afterLaunch);
+            SetStatus(message);
+            return message;
+        }
         finally { UpdateGate.Release(); }
     }
 
     private static async Task<string> RunUpdateAsync(MainViewModel vm, bool manual, UserSettings settings, IUpdateInstaller installer,
         Func<Task<ReleaseCheckResult>> check, Func<AppRelease, bool, Task<string?>> prompt, Action? afterLaunch)
     {
-        if (manual) vm.Notice = "Проверяем обновления…";
+        const string checking = "Проверяем обновления…";
+        SetStatus(checking);
+        if (manual) vm.Notice = checking;
         var result = await check();
         if (result.Release is not { } release) { if (manual) vm.Notice = result.Message; return result.Message; }
         string? action;
@@ -34,11 +50,17 @@ public static class UpdateFlow
         catch { return vm.Notice = "Не удалось показать предложение обновления. Попробуйте позже."; }
         if (action == "later") return "Напомним об обновлении при следующем запуске.";
         if (action != "install" || !canInstall) return result.Message;
+        void Report(string message)
+        {
+            SetStatus(message);
+            vm.Notice = message;
+        }
         string path;
         var downloading = true;
         try
         {
-            var progress = new Progress<int>(value => { if (downloading) vm.Notice = $"Загрузка обновления: {value}%"; });
+            Report("Загружаем обновление…");
+            var progress = new Progress<int>(value => { if (downloading) Report($"Загрузка обновления: {value}%"); });
             path = await installer.DownloadAsync(release, progress);
         }
         catch (UpdateInstallException error) { return vm.Notice = error.Message; }
@@ -48,9 +70,9 @@ public static class UpdateFlow
         vm.IsBusy = true;
         try
         {
-            vm.Notice = "Обновление загружено. Отключаем VPN…";
+            Report("Обновление загружено. Отключаем VPN…");
             await vm.DisconnectForUpdateAsync();
-            vm.Notice = "Запускаем установку обновления…";
+            Report("Запускаем установку обновления…");
             await installer.LaunchAsync(path);
             if (afterLaunch is not null)
             {

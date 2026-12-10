@@ -13,7 +13,7 @@ internal sealed class AndroidUpdateInstaller(Context context) : IUpdateInstaller
     {
         if (release.InstallerUrl is null || release.ChecksumUrl is null)
             throw new InvalidOperationException("В релизе отсутствуют APK или его SHA-256.");
-        var version = ReleaseChecker.FormatVersion(release.Version);
+        var version = release.VersionLabel;
         var fileName = $"Di-Tunnel-{version}-arm64.apk";
         var directory = Path.Combine(context.CacheDir!.AbsolutePath, "updates");
         Directory.CreateDirectory(directory);

@@ -349,16 +349,31 @@ internal static class SettingsPage
             BeginSection("Обновления");
             var automaticUpdates = new CheckBox { Content = L.T("Автоматически скачивать и устанавливать обновления"), IsChecked = UserSettings.Current.InstallUpdatesAutomatically };
             automaticUpdates.IsCheckedChanged += (_, _) => { UserSettings.Current.InstallUpdatesAutomatically = automaticUpdates.IsChecked == true; Save(); };
+            var onlyStableUpdates = new CheckBox { Content = L.T("Только релизные версии"), IsChecked = UserSettings.Current.OnlyStableUpdates };
+            onlyStableUpdates.IsCheckedChanged += (_, _) => { UserSettings.Current.OnlyStableUpdates = onlyStableUpdates.IsChecked == true; Save(); };
             var updates = AsyncButton("Проверить обновления", async () =>
             {
-                status.Text = L.T("Проверяем обновления…");
-                status.Text = L.T(TopLevel.GetTopLevel(owner) is MainWindow window
+                _ = TopLevel.GetTopLevel(owner) is MainWindow window
                     ? await window.CheckForUpdatesAsync(true)
-                    : await UpdateFlow.CheckAsync(owner, vm, true));
+                    : await UpdateFlow.CheckAsync(owner, vm, true);
             });
+            var updateStatus = Label(UpdateFlow.Status);
+            void ShowUpdateStatus()
+            {
+                updateStatus.Text = L.T(UpdateFlow.Status);
+                updateStatus.IsVisible = !string.IsNullOrEmpty(UpdateFlow.Status);
+            }
+            updateStatus.AttachedToVisualTree += (_, _) =>
+            {
+                UpdateFlow.StatusChanged += ShowUpdateStatus;
+                ShowUpdateStatus();
+            };
+            updateStatus.DetachedFromVisualTree += (_, _) => UpdateFlow.StatusChanged -= ShowUpdateStatus;
             updates.Margin = new Thickness(0, 0, 8, 6);
             panel.Children.Add(automaticUpdates);
+            panel.Children.Add(onlyStableUpdates);
             panel.Children.Add(updates);
+            panel.Children.Add(updateStatus);
             panel.Children.Add(AsyncButton("Открыть проект на GitHub", async () =>
             {
                 try { await (TopLevel.GetTopLevel(owner)?.Launcher?.LaunchUriAsync(new Uri("https://github.com/Divinty5/ditunnel")) ?? Task.FromResult(false)); }

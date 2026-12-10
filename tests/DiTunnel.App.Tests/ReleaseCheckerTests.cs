@@ -5,6 +5,50 @@ namespace DiTunnel.App.Tests;
 
 public sealed class ReleaseCheckerTests
 {
+    [Fact]
+    public void LocalBuildChecksForNewerStableReleaseWithoutOfferingItsBaseVersion()
+    {
+        Assert.True(ReleaseVersion.TryParse("0.7.5-wi-fi.1", out var current));
+        using var baseRelease = JsonDocument.Parse(JsonSerializer.Serialize(Release("0.7.5", android: true)));
+        using var nextRelease = JsonDocument.Parse(JsonSerializer.Serialize(Release("0.7.6", android: true)));
+        Assert.Null(ReleaseChecker.Parse(baseRelease.RootElement, current, ReleaseTarget.AndroidArm64, onlyStable: true).Release);
+        Assert.Equal(new Version(0, 7, 6),
+            ReleaseChecker.Parse(nextRelease.RootElement, current, ReleaseTarget.AndroidArm64, onlyStable: true).Release?.Version);
+    }
+
+    [Theory]
+    [InlineData(true, false, true, true, null)]
+    [InlineData(false, false, true, true, "0.7.5-wi-fi.1")]
+    [InlineData(true, false, false, true, null)]
+    [InlineData(false, true, true, true, null)]
+    [InlineData(false, false, true, false, null)]
+    public void SameBasePrereleaseRequiresOptInAndVerifiedAssets(bool onlyStable, bool draft, bool prerelease, bool checksum, string? expected)
+    {
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(Release("0.7.5-wi-fi.1", android: true, checksum, draft, prerelease)));
+        var result = ReleaseChecker.Parse(json.RootElement, new ReleaseVersion(new Version(0, 7, 5)), ReleaseTarget.AndroidArm64, onlyStable);
+        Assert.Equal(expected, result.Release?.VersionLabel);
+        if (result.Release is { } release)
+        {
+            Assert.EndsWith("/Di-Tunnel-0.7.5-wi-fi.1-arm64.apk", release.InstallerUrl);
+            Assert.Equal(release.InstallerUrl + ".sha256", release.ChecksumUrl);
+        }
+    }
+
+    [Fact]
+    public void ArbitraryPrereleaseLabelsCompareNumericIdentifiersAndSkipSameOrOlderBuilds()
+    {
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(new[] {
+            Release("0.7.3-crash.10", android: true, prerelease: true),
+            Release("0.7.3-crash.4", android: true, prerelease: true),
+            Release("0.7.2-crash.99", android: true, prerelease: true),
+            Release("0.7.3", android: true)
+        }));
+        Assert.True(ReleaseVersion.TryParse("0.7.3-crash.4", out var current));
+        Assert.Equal("0.7.3-crash.10", ReleaseChecker.ParseReleases(json.RootElement, current, ReleaseTarget.AndroidArm64, onlyStable: false).Release?.VersionLabel);
+        Assert.True(ReleaseVersion.TryParse("0.7.3-crash.10", out var latest));
+        Assert.Null(ReleaseChecker.ParseReleases(json.RootElement, latest, ReleaseTarget.AndroidArm64, onlyStable: false).Release);
+    }
+
     [Theory]
     [InlineData(ReleaseTarget.WindowsX64)]
     [InlineData(ReleaseTarget.AndroidArm64)]

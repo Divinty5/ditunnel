@@ -16,7 +16,7 @@ internal sealed class WindowsUpdateInstaller : IUpdateInstaller
     {
         if (release.InstallerUrl is null || release.ChecksumUrl is null)
             throw new InvalidOperationException("В релизе отсутствуют установщик Windows или его SHA-256.");
-        var version = ReleaseChecker.FormatVersion(release.Version);
+        var version = release.VersionLabel;
         var directory = Path.Combine(UserSettings.DataDirectory, "Updates", version);
         Directory.CreateDirectory(directory);
         var fileName = $"Di-Tunnel-{version}-Setup-x64.exe";

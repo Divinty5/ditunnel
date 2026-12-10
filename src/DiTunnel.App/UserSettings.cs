@@ -93,6 +93,7 @@ public sealed class UserSettings
     public bool Ipv4Only { get; set; } = true;
     public bool CheckForUpdatesAutomatically { get; set; } = true;
     public bool InstallUpdatesAutomatically { get; set; }
+    public bool OnlyStableUpdates { get; set; } = true;
     public bool SplitTunnelDefaultsApplied { get; set; }
     private readonly SemaphoreSlim defaultsGate = new(1, 1);
 

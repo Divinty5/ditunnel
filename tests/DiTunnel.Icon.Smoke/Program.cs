@@ -247,15 +247,30 @@ internal static class Program
             Dispatcher.UIThread.RunJobs();
             var button = section.GetVisualDescendants().OfType<Button>()
                 .Single(item => Equals(item.Content, L.T("Проверить обновления")));
+            var onlyStable = section.GetVisualDescendants().OfType<CheckBox>()
+                .Single(item => Equals(item.Content, L.T("Только релизные версии")));
+            Require(onlyStable.IsChecked == true, "Stable updates are enabled by default");
+            onlyStable.IsChecked = false;
 
             UserSettings.Current.InstallUpdatesAutomatically = true;
             App.UpdateInstaller = installer;
             var release = new AppRelease(new Version(99, 0, 0), "https://example.invalid/release",
-                "https://example.invalid/setup.exe", "https://example.invalid/setup.exe.sha256");
-            UpdateFlow.CheckRelease = () => Task.FromResult(new ReleaseCheckResult("Update", release));
+                "https://example.invalid/setup.exe", "https://example.invalid/setup.exe.sha256", "wi-fi.1");
+            bool? requestedStable = null;
+            UpdateFlow.CheckRelease = onlyStableUpdates =>
+            {
+                requestedStable = onlyStableUpdates;
+                return Task.FromResult(new ReleaseCheckResult("Update", release));
+            };
             var closed = false;
             window.Closed += (_, _) => { closed = true; deadline.Cancel(); };
             button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Require(requestedStable == false, "Manual update uses the selected update channel");
+            Require(!installer.Launched && section.GetVisualDescendants().OfType<TextBlock>()
+                .Any(item => item.Text == L.T("Загрузка обновления: 37%")), "Settings displays current download progress");
+            installer.Downloaded.SetResult("fixture.exe");
+            Dispatcher.UIThread.RunJobs();
             Require(installer.Launched && window.IsVisible, "Manual update waits for the installer before closing the window");
             installer.Ready.SetResult();
             if (!closed) Dispatcher.UIThread.MainLoop(deadline.Token);
@@ -271,10 +286,15 @@ internal static class Program
 
     private sealed class UpdateHandoffInstaller : IUpdateInstaller
     {
+        public TaskCompletionSource<string> Downloaded { get; } = new();
         public TaskCompletionSource Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Launched { get; private set; }
-        public Task<string> DownloadAsync(AppRelease release, IProgress<int>? progress = null, CancellationToken cancellationToken = default) =>
-            Task.FromResult("fixture.exe");
+        public Task<string> DownloadAsync(AppRelease release, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
+        {
+            Require(release.VersionLabel == "99.0.0-wi-fi.1", "Installer receives the full prerelease version");
+            progress?.Report(37);
+            return Downloaded.Task;
+        }
         public Task LaunchAsync(string installerPath)
         {
             Launched = true;

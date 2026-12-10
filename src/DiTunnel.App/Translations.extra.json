@@ -15,6 +15,8 @@
   "Skipped: ": { "es": "Omitidos: ", "zh-Hans": "已跳过：" },
   "Linux did not confirm installation of the new Di-Tunnel version.": { "es": "Linux no confirmó la instalación de la nueva versión de Di-Tunnel.", "zh-Hans": "Linux 未确认已安装新版 Di-Tunnel。" },
   "An update check or installation is already running.": { "es": "Ya se está buscando o instalando una actualización.", "zh-Hans": "正在检查或安装更新。" },
+  "Downloading update…": { "es": "Descargando la actualización…", "zh-Hans": "正在下载更新…" },
+  "Stable releases only": { "es": "Solo versiones estables", "zh-Hans": "仅限正式版本" },
   "GitHub returned an invalid SHA-256 file.": { "es": "GitHub devolvió un archivo SHA-256 no válido.", "zh-Hans": "GitHub 返回的 SHA-256 文件无效。" },
   "The update files are no longer available on GitHub. Check for updates again.": { "es": "Los archivos de actualización ya no están disponibles en GitHub. Vuelve a buscar actualizaciones.", "zh-Hans": "更新文件已无法从 GitHub 获取。请重新检查更新。" },
   "Could not download the update from GitHub. Check your network connection.": { "es": "No se pudo descargar la actualización de GitHub. Comprueba tu conexión de red.", "zh-Hans": "无法从 GitHub 下载更新。请检查网络连接。" },

@@ -12,7 +12,7 @@ internal sealed class LinuxUpdateInstaller : IUpdateInstaller
     public async Task<string> DownloadAsync(AppRelease release, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
     {
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
-        var name = $"Di-Tunnel-{ReleaseChecker.FormatVersion(release.Version)}-linux-amd64.deb";
+        var name = $"Di-Tunnel-{release.VersionLabel}-linux-amd64.deb";
         static bool ValidUrl(string? url, string name) => Uri.TryCreate(url, UriKind.Absolute, out var uri)
             && uri.Scheme == "https" && uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
             && uri.AbsolutePath.StartsWith("/Divinty5/ditunnel/releases/download/", StringComparison.OrdinalIgnoreCase)
@@ -20,7 +20,7 @@ internal sealed class LinuxUpdateInstaller : IUpdateInstaller
         if (!ValidUrl(release.InstallerUrl, name) || !ValidUrl(release.ChecksumUrl, name + ".sha256")) throw new InvalidDataException();
         var checksum = await Client.GetStringAsync(release.ChecksumUrl, cancellationToken);
         var hash = ParseChecksum(checksum, name);
-        var directory = Path.Combine(AppPaths.StateDirectory, "updates", ReleaseChecker.FormatVersion(release.Version));
+        var directory = Path.Combine(AppPaths.StateDirectory, "updates", release.VersionLabel);
         Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var path = Path.Combine(directory, name);
         if (File.Exists(path) && new FileInfo(path).Length is > 0 and <= MaximumBytes &&
@@ -87,7 +87,8 @@ internal sealed class LinuxUpdateInstaller : IUpdateInstaller
         if (!Path.IsPathFullyQualified(installerPath) || !File.Exists(installerPath) ||
             name.Length <= prefix.Length + suffix.Length ||
             !name.StartsWith(prefix, StringComparison.Ordinal) || !name.EndsWith(suffix, StringComparison.Ordinal) ||
-            !Version.TryParse(name[prefix.Length..^suffix.Length], out var expected))
+            !ReleaseVersion.TryParse(name[prefix.Length..^suffix.Length], out var expected) ||
+            expected.Label != name[prefix.Length..^suffix.Length])
             throw new ArgumentException("Некорректное имя пакета Linux.", nameof(installerPath));
         // Keep the UI alive until apt finishes. Starting pkexec does not mean dpkg installed the package.
         using var process = Process.Start(new ProcessStartInfo("/usr/bin/pkexec")
@@ -108,7 +109,7 @@ internal sealed class LinuxUpdateInstaller : IUpdateInstaller
         }) ?? throw new IOException();
         var installed = await query.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
         await query.WaitForExitAsync().ConfigureAwait(false);
-        if (query.ExitCode != 0 || installed != $"installed {ReleaseChecker.FormatVersion(expected)}")
+        if (query.ExitCode != 0 || installed != $"installed {expected.Label}")
             throw new UpdateInstallException("Linux не подтвердил установку новой версии Di-Tunnel.");
         try
         {
