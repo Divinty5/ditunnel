@@ -35,7 +35,9 @@
     <Compile Include="../../src/DiTunnel.Platform.Android/AndroidAwgProbeRetry.cs" Link="Platform/AndroidAwgProbeRetry.cs" />
     <Compile Include="../../src/DiTunnel.Platform.Android/AndroidSocketBindingTracker.cs" Link="Platform/AndroidSocketBindingTracker.cs" />
     <Compile Include="../../src/DiTunnel.Platform.Android/AndroidVpnStatePolicy.cs" Link="Platform/AndroidVpnStatePolicy.cs" />
+    <AssemblyMetadata Include="WindowsVersion" Value="$(WindowsVersion)" />
     <AssemblyMetadata Include="AndroidVersion" Value="$(AndroidVersion)" />
+    <AssemblyMetadata Include="LinuxVersion" Value="$(LinuxVersion)" />
   </ItemGroup>
 
   <ItemGroup>

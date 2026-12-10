@@ -1,5 +1,5 @@
 using DiTunnel.Core.Connection;
-using System.Xml.Linq;
+using System.Reflection;
 
 namespace DiTunnel.Core.Tests;
 
@@ -70,11 +70,9 @@ public sealed class ProbePlatformTests
     [InlineData("Linux")]
     public async Task SharedPolicyPreservesPlatformAndVersionInCopiedReport(string platform)
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "Directory.Build.props"))) root = root.Parent;
-        Assert.NotNull(root);
-        var version = XDocument.Load(Path.Combine(root.FullName, "Directory.Build.props"))
-            .Descendants(platform + "Version").Single().Value;
+        var version = typeof(ProbePlatformTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == platform + "Version").Value;
+        Assert.False(string.IsNullOrEmpty(version));
         var result = await ProbePolicy.CheckHttpsAsync((uri, token) => Task.CompletedTask,
             CancellationToken.None, platform: platform);
         Assert.Equal(platform, result.Diagnostics!.Platform);
