@@ -8,6 +8,46 @@ namespace DiTunnel.Core.Tests;
 public sealed class ProbeLifecycleDiagnosticsTests
 {
     [Theory]
+    [InlineData(AppDiagnosticEventKind.ProbeStarted, "Xray", 4)]
+    [InlineData(AppDiagnosticEventKind.ProbeFinished, "Timeout", 4)]
+    [InlineData(AppDiagnosticEventKind.ProbeBatchFinished, "Cancelled", 4)]
+    [InlineData(AppDiagnosticEventKind.ProbeStarted, "Xray", -1)]
+    public void AndroidLinkageCrashDuringProbeLimitsNextRunForOneDay(AppDiagnosticEventKind kind, string code, int reason)
+    {
+        var now = DateTimeOffset.UtcNow;
+        const string type = "Java.Lang.LinkageError";
+        var run = new AppRunDiagnostics(42, now.AddMinutes(-1).ToUnixTimeMilliseconds(), "test",
+            [new(now.AddSeconds(-1), kind, code), new(now, AppDiagnosticEventKind.ManagedExceptionObserved, "Terminating", ExceptionType: type)], true, type,
+            ["java.lang.NoSuchMethodError", "android.os.Handler.dispatchMessage", "invalid/path"]);
+        var exit = new AppExitDiagnostics("Android", "test", now, reason, type, 42, ManagedFrames: run.Frames);
+        var history = AppExitHistory.Merge([], [new(exit, run)], now);
+        Assert.Equal(now.AddDays(1), AndroidProbeConcurrency.SerialUntil(history));
+        var report = AppExitHistory.Format("test", "synthetic", history, null, now);
+        Assert.Contains("java.lang.NoSuchMethodError", report);
+        Assert.Contains("android.os.Handler.dispatchMessage", report);
+        Assert.DoesNotContain("invalid/path", report);
+    }
+
+    [Fact]
+    public void UnrelatedAndroidExitsDoNotExtendTheProbeLimit()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var run = new AppRunDiagnostics(42, now.AddMinutes(-1).ToUnixTimeMilliseconds(), "test",
+            [new(now.AddSeconds(-1), AppDiagnosticEventKind.ProbeStarted, "Xray")]);
+        var exit = new AppExitDiagnostics("Android", "test", now, 4, "Java.Lang.LinkageError", 42);
+        var limit = AndroidProbeConcurrency.SerialUntil([
+            new(exit with { ReasonCode = 3, Timestamp = now.AddHours(-2) }),
+            new(exit with { ProcessRole = "Vpn" }, run),
+            new(exit with { ExceptionType = null }, run),
+            new(exit with { ReasonCode = 13 }, run),
+            new(exit, run with { Events = [new(now.AddSeconds(-31), AppDiagnosticEventKind.ProbeFinished)] }),
+            new(exit, AppExitHistory.Append(run, new(now, AppDiagnosticEventKind.VpnStateChanged))),
+            new(exit)
+        ]);
+        Assert.Equal(now.AddHours(22), limit);
+    }
+
+    [Theory]
     [InlineData("Windows")]
     [InlineData("Android")]
     [InlineData("Linux")]

@@ -15,7 +15,7 @@ internal static class AndroidAppExitReport
     private static AppDiagnosticEvent[] errors = [];
     private static string? file;
     private static string device = "unknown";
-    private static bool loading = true, dirty, preferSerial = true;
+    private static bool loading = true, dirty;
     private static long lastWrite;
     private static int sampling, recording, flushQueued;
     private static System.Threading.Timer? timer;
@@ -43,7 +43,7 @@ internal static class AndroidAppExitReport
         var api = (int)global::Android.OS.Build.VERSION.SdkInt;
         device = $"{AppExitHistory.DeviceText(global::Android.OS.Build.Manufacturer)} {AppExitHistory.DeviceText(global::Android.OS.Build.Model)}; Android {AppExitHistory.DeviceText(global::Android.OS.Build.VERSION.Release)}; API {api}";
         AppDiagnosticEvents.Observer = Record;
-        AndroidAppDiagnostics.PreferSerial = () => Volatile.Read(ref preferSerial);
+        AndroidAppDiagnostics.ApplyHistory(null);
         _ = Task.Run(() =>
         {
             try
@@ -65,7 +65,7 @@ internal static class AndroidAppExitReport
                 {
                     exits = AppExitHistory.Merge(previous?.Exits ?? [], incoming, DateTimeOffset.UtcNow);
                     errors = AppExitHistory.PruneErrors((previous?.Errors ?? []).Concat(errors), DateTimeOffset.UtcNow);
-                    preferSerial = exits.Any(e => e.Exit.Timestamp >= now.AddDays(-1) && AppExitHistory.RequiresConservativeProbes(e.Exit));
+                    AndroidAppDiagnostics.ApplyHistory(exits);
                 }
             }
             catch { }
@@ -112,16 +112,43 @@ internal static class AndroidAppExitReport
         if (Interlocked.Exchange(ref recording, 1) != 0) return;
         try
         {
+            var frames = CrashFrames(error);
             lock (Sync)
             {
                 if (current is null) return;
-                current = current with { Terminating = current.Terminating || terminating, ExceptionType = AppExitDiagnostics.ExceptionCode(error), Frames = AppExitDiagnostics.ExceptionFrames(error) };
+                current = current with { Terminating = current.Terminating || terminating, ExceptionType = AppExitDiagnostics.ExceptionCode(error), Frames = frames };
             }
             Record(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.ManagedExceptionObserved, terminating ? "Terminating" : "JniObserved", ExceptionType: AppExitDiagnostics.ExceptionCode(error)));
             Save(true);
         }
         catch { }
         finally { Volatile.Write(ref recording, 0); }
+    }
+
+    private static string[] CrashFrames(Exception error)
+    {
+        var managed = AppExitDiagnostics.ExceptionFrames(error);
+        if (error is not Java.Lang.LinkageError linkage) return managed;
+        // Trimming can leave only the base managed exception. Never log the JNI
+        // message, source location, arguments or the raw Java stack trace.
+        var details = new List<string>();
+        try
+        {
+            if (linkage.Class?.Name is { } type && type.StartsWith("java.lang.", StringComparison.Ordinal)
+                && AppExitDiagnostics.IsCode(type)) details.Add(type);
+            foreach (var frame in (linkage.GetStackTrace() ?? []).Take(8))
+            {
+                var name = frame.ClassName;
+                if (name is null || !(name.StartsWith("android.", StringComparison.Ordinal)
+                    || name.StartsWith("java.", StringComparison.Ordinal) || name.StartsWith("mono.android.", StringComparison.Ordinal)
+                    || name.StartsWith("crc", StringComparison.Ordinal))) continue;
+                var code = (name + "." + frame.MethodName).Replace('$', '+');
+                if (AppExitDiagnostics.IsCode(code)) details.Add(code);
+                if (details.Count >= 4) break;
+            }
+        }
+        catch { /* Retain managed evidence if the Java bridge is unavailable. */ }
+        return details.Concat(managed).Take(8).ToArray();
     }
 
     private static AppExitHistoryState? ReadState()
