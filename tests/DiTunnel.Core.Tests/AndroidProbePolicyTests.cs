@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Security.Authentication;
 using DiTunnel.Core;
 using DiTunnel.Core.Connection;
@@ -263,7 +264,10 @@ public sealed class AndroidProbePolicyTests
         Assert.Equal(stage, result.Diagnostics!.Stage);
         Assert.Equal(errorType, result.Diagnostics.ErrorType);
         Assert.Equal(123, result.Diagnostics.DurationMilliseconds);
-        Assert.Matches(@"^\d+\.\d+\.\d+$", result.Diagnostics.ClientVersion);
+        var version = typeof(AndroidProbePolicyTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == "AndroidVersion").Value;
+        Assert.False(string.IsNullOrEmpty(version));
+        Assert.Equal(version, result.Diagnostics.ClientVersion);
     }
 
     [Fact]
