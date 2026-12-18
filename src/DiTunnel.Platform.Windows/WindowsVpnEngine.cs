@@ -120,7 +120,8 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
 
         CancelReconnect();
         reconnectProfile = profile;
-        IPAddress? transitionAddress = null;
+        IPAddress transitionAddress;
+        SplitRoutePlan transitionRoutes;
         await gate.WaitAsync(cancellationToken);
         try
         {
@@ -130,9 +131,9 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             var address = (await Dns.GetHostAddressesAsync(configuration.ServerHost, timeout.Token)).FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork)
                 ?? throw new NotSupportedException("Для сервера пока требуется IPv4-адрес.");
             transitionAddress = address;
-            var policy = splitTunnelPolicy();
-            var splitAddresses = await ResolveSplitAddressesAsync(policy, timeout.Token);
-            var directAddresses = policy.Mode == SplitTunnelMode.BypassSelected ? splitAddresses : [];
+            transitionRoutes = new SplitRoutePlan(splitTunnelPolicy());
+            var policy = transitionRoutes.Policy;
+            var (_, directAddresses) = await transitionRoutes.ResolveAsync(timeout.Token);
             var protection = KillSwitchConfiguration.Create([address], configuration.ServerPort, configuration.ServerTransport, connectionPolicy().Normalize().AllowLocalNetwork, directAddresses);
             if (policy.Mode != SplitTunnelMode.ProxyAll && policy.Processes.Count > 0)
                 protection = protection with { DirectProxyApplicationPath = WindowsRuntime.Find() };
@@ -151,10 +152,11 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         reconnectServerAddress = transitionAddress;
         // A failed replacement must preserve already armed protection. Explicit
         // Disconnect (including the UI cancel command) owns filter removal.
-        await ConnectWithAttemptsAsync(profile, cancellationToken, preserveKillSwitch: true, transitionAddress);
+        await ConnectWithAttemptsAsync(profile, cancellationToken, preserveKillSwitch: true, transitionAddress, transitionRoutes);
     }
 
-    private async Task ConnectWithAttemptsAsync(ImportedProfile profile, CancellationToken token, bool preserveKillSwitch, IPAddress? knownServerAddress = null)
+    private async Task ConnectWithAttemptsAsync(ImportedProfile profile, CancellationToken token, bool preserveKillSwitch,
+        IPAddress? knownServerAddress = null, SplitRoutePlan? transitionRoutes = null)
     {
         using var intent = CancellationTokenSource.CreateLinkedTokenSource(token, reconnectCancellation.Token);
         var history = new ConnectionAttemptHistory();
@@ -165,7 +167,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             await ConnectionAttempts.RunAsync(async (attempt, cancellation) =>
             {
                 connectionAttempt = attempt;
-                await ConnectCoreAsync(profile, cancellation, preserveKillSwitch || IsNetworkProtectionActive, knownServerAddress);
+                await ConnectCoreAsync(profile, cancellation, preserveKillSwitch || IsNetworkProtectionActive, knownServerAddress, transitionRoutes);
             }, async (schedule, error, cancellation) =>
             {
                 Publish(VpnConnectionState.Connecting, $"Подключаем VPN, попытка {schedule.Attempt} из 10…");
@@ -184,7 +186,8 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         finally { connectionAttemptRunning = false; attemptHistory = null; }
     }
 
-    private async Task ConnectCoreAsync(ImportedProfile profile, CancellationToken cancellationToken, bool preserveKillSwitch, IPAddress? knownServerAddress = null, bool recoveryAttempt = false)
+    private async Task ConnectCoreAsync(ImportedProfile profile, CancellationToken cancellationToken, bool preserveKillSwitch,
+        IPAddress? knownServerAddress, SplitRoutePlan? transitionRoutes, bool recoveryAttempt = false)
     {
         await gate.WaitAsync(cancellationToken);
         var attemptWatch = Stopwatch.StartNew();
@@ -198,7 +201,8 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             var awg = AmneziaWgProfileConverter.IsAmneziaWg(profile) ? AmneziaWgProfileConverter.Convert(profile) : null;
             var configuration = ConvertProfile(profile).WithIpv4Only(connectionPolicy().Ipv4Only);
             var connection = connectionPolicy().Normalize();
-            var policy = splitTunnelPolicy();
+            var routes = transitionRoutes ?? new SplitRoutePlan(splitTunnelPolicy());
+            var policy = routes.Policy;
             if (policy.Mode == SplitTunnelMode.ProxySelected && policy.Domains.Count == 0 && policy.Processes.Count == 0)
                 throw new InvalidOperationException("Для режима «Только выбранные через VPN» добавьте хотя бы один домен или приложение.");
             var runtime = WindowsRuntime.Find();
@@ -208,7 +212,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             var address = knownServerAddress ?? (await Dns.GetHostAddressesAsync(configuration.ServerHost, timeout.Token)).FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork)
                 ?? throw new NotSupportedException("Для сервера пока требуется IPv4-адрес.");
             reconnectServerAddress = address;
-            var splitAddresses = await ResolveSplitAddressesAsync(policy, timeout.Token);
+            var (splitAddresses, directAddresses) = await routes.ResolveAsync(timeout.Token);
             sessionDirectory = WindowsRuntime.CreateSession();
             var configPath = Path.Combine(sessionDirectory, "config.json");
             var killSwitchReadyPath = Path.Combine(sessionDirectory, "kill-switch.ready");
@@ -239,7 +243,6 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                 awg is null ? null : WindowsAmneziaWgRuntime.Find(), dnsServers,
                 configuration.SupportsIpv4, configuration.SupportsIpv6, policy.Processes));
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var directAddresses = policy.Mode == SplitTunnelMode.BypassSelected ? splitAddresses : [];
             var protection = connection.KillSwitchEnabled ? KillSwitchConfiguration.Create([address], configuration.ServerPort, configuration.ServerTransport, connection.AllowLocalNetwork, directAddresses) : null;
             if (protection is not null && policy.Mode != SplitTunnelMode.ProxyAll && policy.Processes.Count > 0)
                 protection = protection with { DirectProxyApplicationPath = runtime };
@@ -296,6 +299,21 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         if (AmneziaWgProfileConverter.IsAmneziaWg(profile))
             await WindowsAmneziaWgRuntime.ValidateAsync(AmneziaWgProfileConverter.Convert(profile), cancellationToken);
         else _ = XrayProfileConverter.Convert(profile);
+    }
+
+    // A protected switch resolves its rules while the old tunnel still provides DNS.
+    // Only that switch and its sequential retries share this plan, including an empty result.
+    internal sealed class SplitRoutePlan(SplitTunnelPolicy policy, Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
+    {
+        private IPAddress[]? addresses;
+        internal SplitTunnelPolicy Policy { get; } = policy;
+
+        internal async Task<(IPAddress[] Addresses, IPAddress[] DirectAddresses)> ResolveAsync(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            addresses ??= await ResolveSplitAddressesAsync(Policy, token, resolve);
+            return (addresses, Policy.Mode == SplitTunnelMode.BypassSelected ? addresses : []);
+        }
     }
 
     internal static async Task<IPAddress[]> ResolveSplitAddressesAsync(SplitTunnelPolicy policy, CancellationToken cancellationToken,
