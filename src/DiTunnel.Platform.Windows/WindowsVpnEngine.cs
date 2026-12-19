@@ -336,6 +336,23 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         return addresses.Distinct().ToArray();
     }
 
+    internal static async Task PublishKillSwitchReadyAsync(string path)
+    {
+        // The tunnel host polls for existence. Publish only after closing the writer.
+        var staged = path + ".tmp";
+        try
+        {
+            await File.WriteAllTextAsync(staged, "READY").ConfigureAwait(false);
+            File.Move(staged, path);
+        }
+        finally
+        {
+            try { File.Delete(staged); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
     private async Task MonitorAsync(WindowsTunnelHost process, TaskCompletionSource ready, KillSwitchConfiguration? protection, string killSwitchReadyPath, bool permitDynamicDirectAddresses)
     {
         var connectionWatch = System.Diagnostics.Stopwatch.StartNew();
@@ -368,7 +385,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                 try
                 {
                     await killSwitch.ActivateAsync(protection, interfaceIndex);
-                    await File.WriteAllTextAsync(killSwitchReadyPath, "READY");
+                    await PublishKillSwitchReadyAsync(killSwitchReadyPath);
                     await AppendDiagnosticAsync(logPath, "KILL_SWITCH_ACTIVE");
                     Publish(VpnConnectionState.Connecting, "Kill switch активен. Настраиваем маршруты…");
                 }

@@ -154,7 +154,8 @@ public sealed class TunnelHostTests
         await ReadUntilAsync(host, "TUNNEL_INTERFACE_42");
         Assert.Single(fixture.Network.Table);
         Assert.Equal(borrowed, fixture.Network.Table.Single());
-        await File.WriteAllTextAsync(fixture.Options.ProtectionReady!, "READY");
+        await WindowsVpnEngine.PublishKillSwitchReadyAsync(fixture.Options.ProtectionReady!);
+        Assert.False(File.Exists(fixture.Options.ProtectionReady + ".tmp"));
         await ReadUntilAsync(host, "CONNECTED");
         Assert.Contains(fixture.Network.Table, r => r.Prefix == "0.0.0.0/1");
         Assert.Contains(fixture.Network.Table, r => r.Prefix == "8000::/1");

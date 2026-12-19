@@ -367,7 +367,7 @@ internal sealed class WindowsTunnelHost : IDisposable
             // Only type and numeric code are logged; raw messages may contain profile secrets.
             Emit("ERROR_EXCEPTION_" + error.GetType().Name);
             if (error is DnsPolicyException dnsError) Emit("ERROR_DNS_" + dnsError.Code);
-            if (error is System.Runtime.InteropServices.COMException)
+            if (error is System.Runtime.InteropServices.COMException or IOException)
                 Emit("ERROR_HRESULT_" + error.HResult.ToString("X8", System.Globalization.CultureInfo.InvariantCulture));
             if (error is System.ComponentModel.Win32Exception native) Emit("ERROR_NATIVE_" + native.NativeErrorCode);
             if (error is ForeignDnsPolicyException) Emit("ERROR_DNS_POLICY");
