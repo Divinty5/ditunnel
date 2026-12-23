@@ -3,7 +3,7 @@ using System.Text;
 
 namespace DiTunnel.Core.Connection;
 
-public enum AppDiagnosticEventKind { Started, MemorySample, MemoryWarning, UiVisible, UiHidden, ProbeBatchStarted, ProbeBatchFinished, ProbeStarted, ProbeFinished, VpnStateChanged, ManagedExceptionObserved, WorkerExited }
+public enum AppDiagnosticEventKind { Started, MemorySample, MemoryWarning, UiVisible, UiHidden, ProbeBatchStarted, ProbeBatchFinished, ProbeStarted, ProbeFinished, VpnStateChanged, ManagedExceptionObserved, WorkerExited, UiHangDetected, UiHangRecovered }
 public sealed record AppMemorySnapshot(long TotalMiB, long AvailableMiB, long ThresholdMiB, bool LowMemory, long ManagedMiB, long MainPssKiB = 0, long AppPssKiB = 0, int ProcessCount = 0, long ResidentMiB = 0);
 public sealed record AppDiagnosticEvent(DateTimeOffset Timestamp, AppDiagnosticEventKind Kind, string Code = "", int Count = 0, int Running = 0, int Limit = 0, AppMemorySnapshot? Memory = null, string Stage = "", long DurationMilliseconds = 0, string? ExceptionType = null);
 public sealed record AppRunDiagnostics(int Pid, long StartedAt, string Version, AppDiagnosticEvent[] Events, bool Terminating = false, string? ExceptionType = null, string[]? Frames = null);
@@ -61,7 +61,7 @@ public static class AppExitHistory
     { Code = Codes.Contains(e.Code) ? e.Code : "Other", Stage = Stages.Contains(e.Stage) ? e.Stage : "Other", ExceptionType = AppExitDiagnostics.IsCode(e.ExceptionType) ? e.ExceptionType : null, DurationMilliseconds = Math.Clamp(e.DurationMilliseconds, 0, 86400000), Count = Math.Clamp(e.Count, 0, 100000), Running = Math.Clamp(e.Running, 0, 16), Limit = Math.Clamp(e.Limit, 0, 5), Memory = e.Memory is { } m ? Clean(m) : null };
     // Server unavailability is an expected probe outcome, not an application fault.
     public static bool IsError(AppDiagnosticEvent e) =>
-        e.Kind == AppDiagnosticEventKind.ManagedExceptionObserved ||
+        e.Kind is AppDiagnosticEventKind.ManagedExceptionObserved or AppDiagnosticEventKind.UiHangDetected or AppDiagnosticEventKind.UiHangRecovered ||
         e.Kind == AppDiagnosticEventKind.MemoryWarning && e.Count != 20 ||
         e.Kind is AppDiagnosticEventKind.WorkerExited or AppDiagnosticEventKind.ProbeFinished &&
             e.Code is "Runtime" or "RuntimeApi" or "RuntimeAssets" or "Internal" or "ServiceStopped" or "LowMemory";
@@ -120,7 +120,15 @@ public static class AppExitHistory
             text.AppendLine("\nТекущий запуск:");
             AppendContext(text, Clean(current, now), zone);
         }
-        var groups = PruneErrors(errors ?? [], now).GroupBy(e => (e.Kind, e.Stage, e.Code, e.ExceptionType,
+        var retainedErrors = PruneErrors(errors ?? [], now);
+        var hangs = retainedErrors.Where(e => e.Kind is AppDiagnosticEventKind.UiHangDetected or AppDiagnosticEventKind.UiHangRecovered).TakeLast(12).ToArray();
+        if (hangs.Length > 0)
+        {
+            text.AppendLine("\nЗависания интерфейса (за 3 дня):");
+            foreach (var hang in hangs)
+                text.AppendLine($"{AppExitDiagnostics.LocalTime(hang.Timestamp, zone)} | {(hang.Kind == AppDiagnosticEventKind.UiHangDetected ? "UI не отвечает, не менее" : "UI восстановился через")} {hang.DurationMilliseconds / 1000.0:0.0} с | VPN: {hang.Code}");
+        }
+        var groups = retainedErrors.Where(e => e.Kind is not (AppDiagnosticEventKind.UiHangDetected or AppDiagnosticEventKind.UiHangRecovered)).GroupBy(e => (e.Kind, e.Stage, e.Code, e.ExceptionType,
             MemoryLevel: e.Kind == AppDiagnosticEventKind.MemoryWarning ? e.Count : 0)).OrderByDescending(g => g.Max(e => e.Timestamp)).Take(12).ToArray();
         text.AppendLine($"\nВажные ошибки за 3 дня: {groups.Sum(g => g.Count())}");
         foreach (var group in groups)

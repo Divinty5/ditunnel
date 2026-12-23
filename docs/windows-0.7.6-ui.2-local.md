@@ -1,0 +1,11 @@
+# Windows 0.7.6-ui.2
+Local diagnostic build on top of 0.7.6-ui.1; Windows-only validation build.
+
+- Restored the existing full-color taskbar indicator. Native shell component unchanged. Symbol resolution, legacy shortcut repair, attach, detach, status log and retry timing run on one serialized background worker. Window callbacks only enqueue/coalesce requests; the UI sets its current icon through the dispatcher. Process AppUserModelID is set at startup; no window-level property store writes or clearing on WM_DESTROY. Close requests cancel without joining the worker, using the existing native watchdog if the process exits.
+- Kept the UI heartbeat, nonblocking error journal and window/tray fixes from ui.1.
+- New tests cover coalescing during blocked shell work, nonblocking stop, and serialized cleanup. 292/292 App tests pass after final edit; Core code unchanged from ui.1 (401/401 previously).
+- Built and installed on DiTunnel-Win11-KS: exact 58,763,411-byte installer SHA256 5d8c45534b3d9aca6045e3d7bfe49e2fecdbe5d9b892e4fbb144761be7f7fa18. Two AWG3-ES-443 connection/disconnection cycles with Kill Switch enabled: taskbar purple -> yellow -> green -> purple; repeated with a temporarily pinned icon, also synchronized. Tray showed green while connected, menu worked and disconnected VPN. Restored/maximized while connecting; caption buttons remained available. Unpinned test icon and exited via tray; no hang observed. Guest file integration restored to disabled. Production Windows and GitHub unchanged.
+- Limit: short VM smoke test cannot establish cause of intermittent work-PC hangs or prove all Windows Explorer builds work. No forced Explorer hang in installed build.
+
+- Error-state test: after a failed AWG connection with Kill Switch enabled, the application, running taskbar icon and tray icon all displayed red. Tested the same failure and subsequent switch to a working AWG profile on ui.1; the retry failed there as well while Kill Switch remained active. Both builds connected successfully to that profile after ordinary startup and released the blocked network on normal exit. This is a separate pre-existing retry issue, not a demonstrated ui.2 regression.
+- The installer was built before committing the identical source; embedded source-revision metadata may reflect the base commit.

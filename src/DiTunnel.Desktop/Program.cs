@@ -43,6 +43,9 @@ internal static class Program
         }
         using var errors = new App.DesktopErrorJournal("Windows");
         App.App.ReadPreviousExitReport = errors.Report;
+        using var uiHeartbeat = new App.UiResponsivenessMonitor();
+        // Begin only after Avalonia starts dispatching; don't count startup or shutdown as a hang.
+        Avalonia.Threading.Dispatcher.UIThread.Post(uiHeartbeat.Start);
         using var identity = WindowsIdentity.GetCurrent();
         var security = new EventWaitHandleSecurity();
         security.AddAccessRule(new(identity.User!, EventWaitHandleRights.FullControl, AccessControlType.Allow));

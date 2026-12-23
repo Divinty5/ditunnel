@@ -15,22 +15,17 @@ internal sealed class WindowsTaskbarIcon : IDisposable
     private readonly bool enableShellHook;
     private readonly int mode;
     private readonly uint buttonCreated = RegisterWindowMessage("TaskbarButtonCreated");
-    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(5) };
-    private readonly CancellationTokenSource lifetime = new();
+    private BackgroundShellWorker? worker;
     private nint handle;
-    private uint attachedProcess;
-    private bool resolving, disposed, repaired;
-    private bool windowHasApplicationId;
-    private DateTime nextAttempt;
-    private int failures;
-
+    private bool disposed;
+    private int refreshRequested;
     internal static void InitializeProcess(string applicationId = ApplicationId) =>
         Marshal.ThrowExceptionForHR(SetCurrentProcessExplicitAppUserModelID(applicationId));
 
     internal WindowsTaskbarIcon(Window window, bool enableShellHook = true, int mode = 1)
     {
         this.window = window; this.enableShellHook = enableShellHook; this.mode = mode;
-        window.Opened += Opened; window.Closed += Closed; timer.Tick += Tick;
+        window.Opened += Opened; window.Closed += Closed;
         Win32Properties.AddWndProcHookCallback(window, WindowMessage);
         if (window.IsVisible) Opened(null, EventArgs.Empty);
     }
@@ -40,23 +35,85 @@ internal sealed class WindowsTaskbarIcon : IDisposable
         // No shortcut mutation, relaunch properties, button recreation or overlay.
         if (disposed) return;
         if (!ReferenceEquals(window.Icon, icon)) window.Icon = icon;
-        if (handle != 0) EnsureAttached();
+        worker?.Signal();
     }
 
     private void Opened(object? sender, EventArgs args)
     {
-        if (disposed || !enableShellHook) return;
+        if (disposed || !enableShellHook || worker is not null ||
+            RuntimeInformation.ProcessArchitecture != Architecture.X64) return;
         handle = window.TryGetPlatformHandle()?.Handle ?? 0;
-        if (!repaired && handle != 0)
+        if (handle == 0) return;
+        var hwnd = handle;
+        // The process AppUserModelID was set before the UI was created.
+        // Do not set per-window shell properties or clear them in WM_DESTROY.
+        uint attachedProcess = 0;
+        var repaired = false;
+        var nextAttempt = DateTime.MinValue;
+        var failures = 0;
+        worker = new BackgroundShellWorker(async cancellation =>
         {
-            repaired = true;
-            windowHasApplicationId = SetWindowApplicationId(ApplicationId);
-            RepairShortcuts();
-        }
-        timer.Start(); EnsureAttached();
+            if (!repaired)
+            {
+                repaired = true;
+                RepairShortcuts();
+            }
+            cancellation.ThrowIfCancellationRequested();
+            var refresh = Interlocked.Exchange(ref refreshRequested, 0) != 0;
+            if (refresh) nextAttempt = DateTime.MinValue;
+            if (DateTime.UtcNow < nextAttempt) return;
+            WindowsShellSymbols.GetWindowThreadProcessId(FindWindow("Shell_TrayWnd", null), out var currentProcess);
+            if (currentProcess != 0 && currentProcess == attachedProcess &&
+                GetProp(hwnd, "DiTunnel.ShellIcon.Status.v1") == 1)
+            {
+                if (refresh) PostRefresh();
+                return;
+            }
+            WriteStatus("STAGE_SHELL_ICON_RESOLVING");
+            try
+            {
+                var resolved = await WindowsShellSymbols.ResolveAsync(cancellation).ConfigureAwait(false);
+                cancellation.ThrowIfCancellationRequested();
+                WindowsShellSymbols.GetWindowThreadProcessId(FindWindow("Shell_TrayWnd", null), out currentProcess);
+                if (currentProcess != resolved.ProcessId) return;
+                if (attachedProcess != 0)
+                {
+                    DiTunnelShellDetach(hwnd);
+                    attachedProcess = 0;
+                }
+                cancellation.ThrowIfCancellationRequested();
+                var symbols = resolved.Value;
+                var status = DiTunnelShellAttach(hwnd, mode, ref symbols);
+                if (status != 0) throw new System.ComponentModel.Win32Exception(unchecked((int)status));
+                attachedProcess = currentProcess;
+                failures = 0;
+                PostRefresh();
+                WriteStatus("STAGE_SHELL_ICON_READY");
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                nextAttempt = DateTime.UtcNow.AddSeconds(RetryDelay(++failures));
+                WriteStatus("ERROR_SHELL_ICON_" + error.GetType().Name +
+                    (error is System.ComponentModel.Win32Exception native ? $" {native.NativeErrorCode}" : ""));
+                Trace.TraceWarning("Unable to enable VPN taskbar icon: {0}", error.Message);
+            }
+        }, () =>
+        {
+            // Serialized with attach, even if close occurred while attach was in progress.
+            if (attachedProcess == 0) return;
+            try { DiTunnelShellDetach(hwnd); }
+            catch (Exception error) { Trace.TraceWarning("Unable to detach VPN taskbar icon: {0}", error.Message); }
+        }, TimeSpan.FromSeconds(5));
     }
     private void Closed(object? sender, EventArgs args) => Dispose();
 
+    private void PostRefresh() => Dispatcher.UIThread.Post(() =>
+    {
+        if (disposed) return;
+        try { RefreshCurrentIcon(); }
+        catch (Exception error) { Trace.TraceWarning("Unable to refresh VPN taskbar icon: {0}", error.Message); }
+    });
     private static void RepairShortcuts()
     {
         // One-time recovery of launchers coloured by the previous implementation.
@@ -77,79 +134,15 @@ internal sealed class WindowsTaskbarIcon : IDisposable
             catch (Exception error) { Trace.TraceWarning("Unable to restore legacy Di-Tunnel launcher: {0}", error.Message); }
         }
     }
-    private void Tick(object? sender, EventArgs args) => EnsureAttached();
     private nint WindowMessage(nint hwnd, uint message, nint wParam, nint lParam, ref bool handled)
     {
-        const uint destroy = 0x0002;
-        if (message == destroy && hwnd == handle && windowHasApplicationId)
+        if (message == buttonCreated && !disposed)
         {
-            _ = SetWindowApplicationId(null);
-            windowHasApplicationId = false;
+            Interlocked.Exchange(ref refreshRequested, 1);
+            worker?.Signal();
         }
-        if (message == buttonCreated) Dispatcher.UIThread.Post(() =>
-        {
-            if (disposed) return;
-            nextAttempt = DateTime.MinValue;
-            if (attachedProcess != 0) RefreshCurrentIcon();
-            EnsureAttached();
-        });
         return 0;
     }
-
-    private bool SetWindowApplicationId(string? applicationId)
-    {
-        try
-        {
-            var iid = typeof(IPropertyStore).GUID;
-            Marshal.ThrowExceptionForHR(SHGetPropertyStoreForWindow(handle, ref iid, out var store));
-            try { SetString(store, 5, applicationId); }
-            finally { Marshal.ReleaseComObject(store); }
-            return true;
-        }
-        catch (Exception error)
-        {
-            Trace.TraceWarning("Unable to update Di-Tunnel window AppUserModelID: {0}", error.Message);
-            return false;
-        }
-    }
-
-    private async void EnsureAttached()
-    {
-        if (disposed || !enableShellHook || handle == 0 || resolving || DateTime.UtcNow < nextAttempt ||
-            RuntimeInformation.ProcessArchitecture != Architecture.X64) return;
-        WindowsShellSymbols.GetWindowThreadProcessId(FindWindow("Shell_TrayWnd", null), out var currentProcess);
-        if (currentProcess != 0 && currentProcess == attachedProcess && GetProp(handle, "DiTunnel.ShellIcon.Status.v1") == 1) return;
-        resolving = true;
-        WriteStatus("STAGE_SHELL_ICON_RESOLVING");
-        try
-        {
-            var resolved = await Task.Run(() => WindowsShellSymbols.ResolveAsync(lifetime.Token), lifetime.Token);
-            if (disposed) return;
-            WindowsShellSymbols.GetWindowThreadProcessId(FindWindow("Shell_TrayWnd", null), out currentProcess);
-            if (currentProcess != resolved.ProcessId) return;
-            if (attachedProcess != 0) DiTunnelShellDetach(handle);
-            var symbols = resolved.Value;
-            var status = DiTunnelShellAttach(handle, mode, ref symbols);
-            if (status != 0) throw new System.ComponentModel.Win32Exception(unchecked((int)status));
-            attachedProcess = currentProcess;
-            failures = 0;
-            // The state may have changed while the first PDB was downloading.
-            // Replacing the icon implementation invalidates both Win32 icon caches;
-            // re-sending an unchanged HICON can leave the old group image cached.
-            RefreshCurrentIcon();
-            WriteStatus("STAGE_SHELL_ICON_READY");
-        }
-        catch (OperationCanceledException) when (disposed) { }
-        catch (Exception error)
-        {
-            nextAttempt = DateTime.UtcNow.AddSeconds(RetryDelay(++failures));
-            WriteStatus("ERROR_SHELL_ICON_" + error.GetType().Name +
-                (error is System.ComponentModel.Win32Exception native ? $" {native.NativeErrorCode}" : ""));
-            Trace.TraceWarning("Unable to enable VPN taskbar icon: {0}", error.Message);
-        }
-        finally { resolving = false; }
-    }
-
     internal void RefreshCurrentIcon()
     {
         if (window.Icon is not { } current) return;
@@ -173,23 +166,13 @@ internal sealed class WindowsTaskbarIcon : IDisposable
     public void Dispose()
     {
         if (disposed) return;
-        disposed = true; lifetime.Cancel(); timer.Stop();
-        if (windowHasApplicationId)
-        {
-            _ = SetWindowApplicationId(null);
-            windowHasApplicationId = false;
-        }
-        window.Opened -= Opened; window.Closed -= Closed; timer.Tick -= Tick;
+        disposed = true;
+        window.Opened -= Opened; window.Closed -= Closed;
         Win32Properties.RemoveWndProcHookCallback(window, WindowMessage);
-        if (attachedProcess != 0)
-        {
-            try { DiTunnelShellDetach(handle); }
-            catch (Exception error) { Trace.TraceWarning("Unable to detach VPN taskbar icon: {0}", error.Message); }
-        }
-        attachedProcess = 0;
-        // The native watchdog also handles destruction of the HWND or a crash.
+        worker?.Stop();
+        // Never join the shell worker on the UI thread. The existing native
+        // watchdog handles a destroyed HWND or process exit.
     }
-
     [DllImport("DiTunnel.ShellIcon.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     private static extern uint DiTunnelShellAttach(nint window, int mode, ref WindowsShellSymbols.Symbols symbols);
     [DllImport("DiTunnel.ShellIcon.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
@@ -199,7 +182,6 @@ internal sealed class WindowsTaskbarIcon : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string message);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindow(string name, string? title);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint GetProp(nint window, string name);
-    [DllImport("shell32.dll")] private static extern int SHGetPropertyStoreForWindow(nint window, ref Guid iid, out IPropertyStore store);
     [DllImport("ole32.dll")] private static extern int PropVariantClear(ref PropertyVariant value);
     private static readonly Guid AppUserModelFormat = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
 

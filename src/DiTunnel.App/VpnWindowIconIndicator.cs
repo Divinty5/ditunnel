@@ -24,7 +24,7 @@ internal sealed class VpnWindowIconIndicator : IDisposable
     {
         this.window = window;
         originalIcon = OperatingSystem.IsWindows() ? CreateIcon(null) : window.Icon;
-        if (OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows() && enableShellHook)
         {
             taskbar = new WindowsTaskbarIcon(window, enableShellHook);
             try { taskbar.Update(originalIcon!); }
@@ -71,7 +71,7 @@ internal sealed class VpnWindowIconIndicator : IDisposable
                 if (!icons.TryGetValue(accent, out icon))
                     icons[accent] = icon = CreateIcon(accent);
             }
-            // The shell component uses this same full icon for the running group.
+            // Standard Avalonia window/tray icons remain dynamic without the optional shell hook.
             if (!ReferenceEquals(window.Icon, icon)) window.Icon = icon;
             if (icon is not null) dock?.Update(icon);
             if (OperatingSystem.IsWindows() && icon is not null)

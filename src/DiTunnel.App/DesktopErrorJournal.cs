@@ -8,14 +8,21 @@ namespace DiTunnel.App;
 // fields over their existing authenticated IPC; no runtime output is persisted.
 public sealed class DesktopErrorJournal : IDisposable
 {
-    private readonly object sync = new();
+    private readonly object sync = new(), writeSync = new();
     private readonly string path, platform, version;
+    private readonly Action<string, byte[]> writeSnapshot;
+    private string lastVpnState = "Unknown";
     private AppExitHistoryState state;
-    private bool failed, dirty, completed;
+    private bool failed, completed, disposed;
+    private long revision, savedRevision;
+    private int sampling;
     private readonly Timer timer;
     private long nextMemorySample;
-    public DesktopErrorJournal(string platform, string? directory = null)
+    public DesktopErrorJournal(string platform, string? directory = null) : this(platform, directory, Persist) { }
+
+    internal DesktopErrorJournal(string platform, string? directory, Action<string, byte[]> writeSnapshot)
     {
+        this.writeSnapshot = writeSnapshot;
         this.platform = platform;
         version = ProbePolicy.VersionFor(platform);
         var root = directory ?? AppPaths.StateDirectory;
@@ -29,7 +36,7 @@ public sealed class DesktopErrorJournal : IDisposable
             exits = AppExitHistory.Merge(exits, [new(new(platform, run.Version, run.Events.LastOrDefault()?.Timestamp ?? DateTimeOffset.FromUnixTimeMilliseconds(run.StartedAt), run.Terminating ? -1 : 0,
                 run.ExceptionType, run.Pid, ManagedFrames: run.Frames), run)], now);
         state = new(1, new(Environment.ProcessId, now.ToUnixTimeMilliseconds(), version, []), exits, AppExitHistory.PruneErrors(previous?.Errors ?? [], now));
-        timer = new Timer(_ => { lock (sync) { SampleMemory(); if (dirty) Save(); } }, null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+        timer = new Timer(_ => Tick(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
         AppDiagnosticEvents.Observer = Record;
         AppDomain.CurrentDomain.UnhandledException += Unhandled;
         Record(new(now, AppDiagnosticEventKind.Started));
@@ -40,20 +47,40 @@ public sealed class DesktopErrorJournal : IDisposable
     {
         lock (sync)
         {
+            if (disposed) return;
             failed = true;
             if (state.CurrentRun is { } run) state = state with { CurrentRun = run with { Terminating = true, ExceptionType = AppExitDiagnostics.ExceptionCode(error), Frames = AppExitDiagnostics.ExceptionFrames(error) } };
-            Record(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.ManagedExceptionObserved, "Terminating", ExceptionType: AppExitDiagnostics.ExceptionCode(error)));
+            AppendLocked(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.ManagedExceptionObserved, "Terminating", ExceptionType: AppExitDiagnostics.ExceptionCode(error)));
         }
+        // Fatal exits still attempt to persist immediately, without holding the state lock.
+        Save();
     }
     private void Record(AppDiagnosticEvent item)
     {
         lock (sync)
         {
-            if (state.CurrentRun is { } run) state = state with { CurrentRun = AppExitHistory.Append(run, item) };
-            if (AppExitHistory.IsError(item)) state = state with { Errors = AppExitHistory.PruneErrors((state.Errors ?? []).Append(item), item.Timestamp) };
-            dirty = true;
-            if (item.Kind is AppDiagnosticEventKind.Started or AppDiagnosticEventKind.ManagedExceptionObserved) Save();
+            if (disposed) return;
+            AppendLocked(item);
         }
+        if (item.Kind is AppDiagnosticEventKind.Started or AppDiagnosticEventKind.ManagedExceptionObserved) Save();
+    }
+    private void AppendLocked(AppDiagnosticEvent item)
+    {
+        if (item.Kind == AppDiagnosticEventKind.VpnStateChanged) lastVpnState = item.Code;
+        if (item.Kind is AppDiagnosticEventKind.UiHangDetected or AppDiagnosticEventKind.UiHangRecovered)
+        {
+            // Fixed, sanitized VPN state only; no profile, URLs, arguments or process memory.
+            item = item with { Code = lastVpnState };
+        }
+        if (state.CurrentRun is { } run) state = state with { CurrentRun = AppExitHistory.Append(run, item) };
+        if (AppExitHistory.IsError(item)) state = state with { Errors = AppExitHistory.PruneErrors((state.Errors ?? []).Append(item), item.Timestamp) };
+        revision++;
+    }
+    private void Tick()
+    {
+        if (Interlocked.Exchange(ref sampling, 1) != 0) return;
+        try { SampleMemory(); Save(); }
+        finally { Volatile.Write(ref sampling, 0); }
     }
     private void SampleMemory()
     {
@@ -69,27 +96,51 @@ public sealed class DesktopErrorJournal : IDisposable
     }
     private void Save()
     {
-        try
+        // Serialize writers, but never perform disk I/O or wait for it under the state lock.
+        lock (writeSync)
         {
-            var bytes = AppExitHistory.SerializeBounded(state, DateTimeOffset.UtcNow);
-            var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
-            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            using (var stream = new FileStream(path + ".tmp", options)) { stream.Write(bytes); stream.Flush(true); }
-            File.Move(path + ".tmp", path, true);
-            dirty = false;
+            AppExitHistoryState snapshot;
+            long writingRevision;
+            lock (sync)
+            {
+                if (revision == savedRevision) return;
+                snapshot = state;
+                writingRevision = revision;
+            }
+            try
+            {
+                var bytes = AppExitHistory.SerializeBounded(snapshot, DateTimeOffset.UtcNow);
+                writeSnapshot(path, bytes);
+                lock (sync) savedRevision = writingRevision;
+            }
+            catch { /* Reporting cannot prevent operation or cleanup; retry next tick. */ }
         }
-        catch { /* Reporting cannot prevent operation or cleanup. */ }
+    }
+    private static void Persist(string path, byte[] bytes)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        using (var stream = new FileStream(path + ".tmp", options)) { stream.Write(bytes); stream.Flush(true); }
+        File.Move(path + ".tmp", path, true);
     }
     public string Report()
     {
-        lock (sync) return AppExitHistory.Format(version, platform, state.Exits, state.CurrentRun, DateTimeOffset.UtcNow, state.Errors, platform: platform);
+        AppExitHistoryState snapshot;
+        lock (sync) snapshot = state;
+        return AppExitHistory.Format(version, platform, snapshot.Exits, snapshot.CurrentRun, DateTimeOffset.UtcNow, snapshot.Errors, platform: platform);
     }
-    public void Complete() => completed = true;
+    public void Complete() { lock (sync) completed = true; }
     public void Dispose()
     {
         timer.Dispose();
         AppDomain.CurrentDomain.UnhandledException -= Unhandled;
         AppDiagnosticEvents.Observer = null;
-        lock (sync) { if (completed && !failed) state = state with { CurrentRun = null }; Save(); }
+        lock (sync)
+        {
+            if (disposed) return;
+            disposed = true;
+            if (completed && !failed) { state = state with { CurrentRun = null }; revision++; }
+        }
+        Save();
     }
 }

@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private PixelRect? hiddenWindowBounds;
     private readonly DispatcherTimer trayTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private NativeMenuItem? trayStatus, showItem, connectItem, exitItem;
+    // The shell integration runs independently of the UI.
     public MainWindow() : this(enableShellHook: true) { }
     internal MainWindow(bool enableShellHook) : this(enableShellHook, OperatingSystem.IsWindows()) { }
     internal MainWindow(bool enableShellHook, bool useManagedCaption)
@@ -47,7 +48,7 @@ public partial class MainWindow : Window
                 if (OperatingSystem.IsWindows() && normal.UsesVisibleFrame && TryGetPlatformHandle() is { } handle)
                     WindowsWindowBounds.RestoreVisible(handle.Handle, new PixelRect(normal.X, normal.Y,
                         (int)Math.Round(normal.Width * screen.Scaling), (int)Math.Round(normal.Height * screen.Scaling)));
-                lastWindowState = normal.FullScreen ? WindowState.FullScreen : normal.Maximized ? WindowState.Maximized : WindowState.Normal;
+                lastWindowState = RestoreWindowState(normal, OperatingSystem.IsWindows());
                 if (!App.ShouldStartMinimized) WindowState = lastWindowState;
             }
             ready = true; SetupTray();
@@ -97,6 +98,12 @@ public partial class MainWindow : Window
         Closed += (_, _) => { connectionIcon?.Dispose(); trayTimer.Stop(); tray?.Dispose(); L.Changed -= LanguageChanged; };
         L.Changed += LanguageChanged;
     }
+    // Windows deliberately has no fullscreen caption button. Legacy persisted
+    // fullscreen must not make the caption controls inaccessible on restart.
+    internal static WindowState RestoreWindowState(WindowPlacement placement, bool windows) =>
+        placement.FullScreen ? (windows ? WindowState.Maximized : WindowState.FullScreen)
+        : placement.Maximized ? WindowState.Maximized : WindowState.Normal;
+
     private void UpdateTitleBarTheme() => DesktopWindowStyle.Update(this);
 
     private void LanguageChanged()
@@ -164,13 +171,20 @@ public partial class MainWindow : Window
             ? L.T("Нажмите для подключения")
             : L.T(vm.StatusText) + "\n" + vm.SelectedName + "\n" + L.T("Последняя проверка:") + " " + L.T(vm.DisplayProfileProbeText);
         var tooltip = "Di-Tunnel — " + status;
-        tray.ToolTipText = tooltip[..Math.Min(127, tooltip.Length)];
-        trayStatus!.Header = status.Replace('\n', ' ');
-        showItem!.Header = L.T("Открыть Di-Tunnel");
-        connectItem!.Header = L.T(vm.PowerText);
-        connectItem.IsEnabled = vm.CanConnect;
-        exitItem!.Header = L.T("Выйти");
+        tooltip = tooltip[..Math.Min(127, tooltip.Length)];
+        // Avoid sending unchanged native tray/menu properties every second.
+        if (tray.ToolTipText != tooltip) tray.ToolTipText = tooltip;
+        SetMenuHeader(trayStatus!, status.Replace('\n', ' '));
+        SetMenuHeader(showItem!, L.T("Открыть Di-Tunnel"));
+        SetMenuHeader(connectItem!, L.T(vm.PowerText));
+        if (connectItem!.IsEnabled != vm.CanConnect) connectItem.IsEnabled = vm.CanConnect;
+        SetMenuHeader(exitItem!, L.T("Выйти"));
     }
+    private static void SetMenuHeader(NativeMenuItem item, string header)
+    {
+        if (item.Header != header) item.Header = header;
+    }
+
     public async Task ExitAsync()
     {
         if (exitStarted) return;

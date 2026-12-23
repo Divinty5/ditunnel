@@ -42,4 +42,60 @@ public sealed class DesktopErrorJournalTests
         }
         finally { Directory.Delete(root, true); }
     }
+    [Fact]
+    public void HangEvidenceSurvivesForcedExitAndRemainsTextOnly()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ditunnel-journal-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using (var journal = new DesktopErrorJournal("Windows", root))
+            {
+                AppDiagnosticEvents.Record(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.VpnStateChanged, "Error"));
+                AppDiagnosticEvents.Record(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.UiHangDetected, Stage: "UI", DurationMilliseconds: 5000));
+                Assert.Contains("VPN: Error", journal.Report());
+            }
+            using var next = new DesktopErrorJournal("Windows", root);
+            string report = next.Report();
+            Assert.Contains("Зависания интерфейса", report);
+            Assert.Contains("UI не отвечает", report);
+            Assert.Contains("VPN: Error", report);
+            next.Complete();
+        }
+        finally { Directory.Delete(root, true); }
+    }
+    [Fact]
+    public async Task SlowJournalWriteDoesNotBlockRecordingOrReport()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ditunnel-journal-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var writing = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        int calls = 0;
+        try
+        {
+            using var journal = new DesktopErrorJournal("Windows", root, (path, bytes) =>
+            {
+                if (Interlocked.Increment(ref calls) == 2)
+                {
+                    writing.Set();
+                    release.Wait(TimeSpan.FromSeconds(10));
+                }
+                File.WriteAllBytes(path, bytes);
+            });
+            try
+            {
+                Assert.True(writing.Wait(TimeSpan.FromSeconds(5)));
+                var record = Task.Run(() =>
+                {
+                    AppDiagnosticEvents.Record(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.VpnStateChanged, "Error"));
+                    return journal.Report();
+                });
+                Assert.Contains("VpnStateChanged", await record.WaitAsync(TimeSpan.FromSeconds(2)));
+            }
+            finally { release.Set(); }
+            journal.Complete();
+        }
+        finally { Directory.Delete(root, true); }
+    }
 }

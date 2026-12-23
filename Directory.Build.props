@@ -7,7 +7,7 @@
     <AnalysisLevel>latest</AnalysisLevel>
     <Product>Di-Tunnel</Product>
     <Version>0.7.6</Version>
-    <WindowsVersion>0.7.6-ks.1</WindowsVersion>
+    <WindowsVersion>0.7.6-ui.2</WindowsVersion>
     <AndroidVersion>0.7.6</AndroidVersion>
     <AndroidMinimumApiLevel>27</AndroidMinimumApiLevel>
     <LinuxVersion>0.7.6</LinuxVersion>
