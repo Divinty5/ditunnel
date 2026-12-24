@@ -102,6 +102,7 @@ public class DiTunnelAwgService : global::Android.Net.VpnService
         try
         {
             using var message = Message.Obtain(null, code);
+            if (message is null) return;
             var data = new Bundle();
             if (stage is { } value) data.PutString("stage", value.ToString());
             if (port > 0) data.PutInt("port", port);

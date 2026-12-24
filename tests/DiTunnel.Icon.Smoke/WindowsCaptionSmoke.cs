@@ -71,7 +71,7 @@ internal static class WindowsCaptionSmoke
                 if (index < 2)
                 {
                     using var bitmap = new RenderTargetBitmap(new PixelSize((int)root.Bounds.Width, (int)root.Bounds.Height));
-                    bitmap.Render(root); bitmap.Save($".tools/caption-preview/managed-{(dark ? "dark" : "light")}.png");
+                    bitmap.Render(root); bitmap.Save($".tools/caption-preview/managed-{(dark ? "dark" : "light")}.png", new PngBitmapEncoderOptions());
                 }
             }
             var closingAttempted = false;

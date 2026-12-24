@@ -69,7 +69,7 @@ internal sealed class AndroidAwgBridgeClient : IDisposable, IAsyncDisposable
         try
         {
             using var target = new Messenger(binder);
-            using var message = Message.Obtain(null, StartMessage);
+            using var message = Message.Obtain(null, StartMessage) ?? throw new InvalidOperationException("Не удалось создать сообщение запуска AWG.");
             message.ReplyTo = replies;
             var data = new Bundle();
             data.PutString("configuration", configuration.BuildProxyRuntimeConfiguration(endpoint, username, password));
@@ -149,6 +149,11 @@ internal sealed class AndroidAwgBridgeClient : IDisposable, IAsyncDisposable
         {
             if (owner.disposed) return;
             var data = message.Data;
+            if (data is null)
+            {
+                owner.started.TrySetException(new InvalidOperationException("Некорректный ответ служебного процесса AmneziaWG."));
+                return;
+            }
             var transport = data.ContainsKey("udpSent")
                 ? new ProbeAwgTransportDiagnostics(data.GetLong("udpSent"), data.GetLong("udpReceived"), data.GetLong("udpSendErrors"), data.GetLong("udpSocketRenewals")) : null;
             if (message.What == ProgressMessage && Enum.TryParse<VpnStartupStage>(data.GetString("stage"), out var stage)) owner.progress(stage);
