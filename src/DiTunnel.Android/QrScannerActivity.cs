@@ -37,7 +37,6 @@ public sealed class QrScannerActivity : Activity, TextureView.ISurfaceTextureLis
     private ImageReader? reader;
     private Size? bufferSize;
     private int sensorOrientation;
-    private bool frontFacing;
     private int generation;
     private int decoding;
     private bool resumed;
@@ -121,7 +120,6 @@ public sealed class QrScannerActivity : Activity, TextureView.ISurfaceTextureLis
                 if (common is null) continue;
                 bufferSize = common;
                 sensorOrientation = ReadInt(candidate.Characteristics, CameraCharacteristics.SensorOrientation);
-                frontFacing = ReadInt(candidate.Characteristics, CameraCharacteristics.LensFacing) == (int)LensFacing.Front;
                 var focusModes = candidate.Characteristics.Get(CameraCharacteristics.ControlAfAvailableModes)?.ToArray<int>() ?? [];
                 texture.SetDefaultBufferSize(common.Width, common.Height);
                 previewSurface = new Surface(texture);
@@ -149,15 +147,15 @@ public sealed class QrScannerActivity : Activity, TextureView.ISurfaceTextureLis
             SurfaceOrientation.Rotation270 => 270,
             _ => 0
         };
-        var rotation = (sensorOrientation + (frontFacing ? degrees : -degrees) + 360) % 360;
-        var rotated = rotation is 90 or 270;
-        var scale = Math.Max(view.Width / (float)(rotated ? size.Height : size.Width),
-                             view.Height / (float)(rotated ? size.Width : size.Height));
+        // TextureView already receives a sensor-oriented (and, for a front camera,
+        // mirrored) preview. Undo its non-uniform fit, compensate only display
+        // rotation, then center-crop at a uniform scale.
+        var geometry = QrPreviewGeometry.Calculate(size.Width, size.Height,
+            view.Width, view.Height, sensorOrientation, degrees);
         using var transform = new Matrix();
         transform.SetTranslate(-view.Width / 2f, -view.Height / 2f);
-        transform.PostScale(size.Width / (float)view.Width, size.Height / (float)view.Height);
-        transform.PostRotate(rotation);
-        transform.PostScale(frontFacing ? -scale : scale, scale);
+        transform.PostScale(geometry.ScaleX, geometry.ScaleY);
+        transform.PostRotate(geometry.RotationDegrees);
         transform.PostTranslate(view.Width / 2f, view.Height / 2f);
         view.SetTransform(transform);
     }
