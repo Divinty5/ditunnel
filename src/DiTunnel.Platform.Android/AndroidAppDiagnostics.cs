@@ -8,7 +8,10 @@ namespace DiTunnel.Platform.Android;
 // the journal; no profile payload or name is accepted by the observer.
 public static class AndroidAppDiagnostics
 {
-    public static Func<bool>? PreferSerial { get; set; }
+    private static long serialUntil;
+    public static void ApplyHistory(IEnumerable<AppExitHistoryEntry>? history) =>
+        Interlocked.Exchange(ref serialUntil, history is null ? long.MaxValue
+            : AndroidProbeConcurrency.SerialUntil(history).ToUnixTimeMilliseconds());
     private static long pressureUntil;
     private static int parallelism = 1;
     public static int Parallelism => Volatile.Read(ref parallelism);
@@ -32,7 +35,9 @@ public static class AndroidAppDiagnostics
             using var memory = new ActivityManager.MemoryInfo();
             var manager = context.GetSystemService(Context.ActivityService) as ActivityManager;
             manager?.GetMemoryInfo(memory);
-            var conservative = Environment.TickCount64 < Interlocked.Read(ref pressureUntil) || PreferSerial?.Invoke() == true || manager?.IsLowRamDevice == true;
+            var conservative = Environment.TickCount64 < Interlocked.Read(ref pressureUntil)
+                || DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() < Interlocked.Read(ref serialUntil)
+                || manager?.IsLowRamDevice == true;
             limit = conservative ? 1 : AndroidProbeConcurrency.Select(memory.TotalMem, memory.AvailMem, memory.LowMemory);
         }
         catch { }

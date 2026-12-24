@@ -8,12 +8,12 @@
     <ApplicationTitle>Di-Tunnel</ApplicationTitle>
     <Version>$(AndroidVersion)</Version>
     <ApplicationDisplayVersion>$(AndroidVersion)</ApplicationDisplayVersion>
-    <ApplicationVersion>70013</ApplicationVersion>
+    <ApplicationVersion>70015</ApplicationVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <AndroidStripNativeLibraries>true</AndroidStripNativeLibraries>
     <AndroidStoreUncompressedFileExtensions>.so</AndroidStoreUncompressedFileExtensions>
-    <CountryGeoIpPath>$(MSBuildThisFileDirectory)..\..\.tools\country-geoip\202612012205\geoip.dat</CountryGeoIpPath>
+    <CountryGeoIpPath>$(MSBuildThisFileDirectory)..\..\.tools\country-geoip\202612232203\geoip.dat</CountryGeoIpPath>
   </PropertyGroup>
 
   <ItemGroup>

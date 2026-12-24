@@ -68,7 +68,7 @@ internal static class AndroidProbeServiceBridge
         }
         finally
         {
-            // Ask the bound worker to exit before unbinding, then await Binder death.
+            // Ask the bound worker to exit before unbinding, then await disconnection.
             // Unbind + /proc polling alone can let the next check bind a dying process.
             if (connection.Binder.Task.IsCompletedSuccessfully)
             {
@@ -100,12 +100,6 @@ internal static class AndroidProbeServiceBridge
                 }
                 catch { /* OnDestroy also terminates this isolated helper. */ }
             }
-            try
-            {
-                if (connection.Binder.Task.IsCompletedSuccessfully)
-                    _ = connection.Binder.Task.Result.UnlinkToDeath(connection, 0);
-            }
-            catch { }
             connection.Close();
             handler.Close();
             try { context.UnbindService(connection); }
@@ -130,7 +124,9 @@ internal static class AndroidProbeServiceBridge
         catch { return "Unknown"; }
     }
 
-    private sealed class Connection(TaskCompletionSource<ServerProbeResult> result) : Java.Lang.Object, IServiceConnection, IBinderDeathRecipient
+    // ServiceConnection already observes worker death on the main looper, alongside
+    // ReplyHandler. Do not register a second JNI callback on a Binder thread.
+    private sealed class Connection(TaskCompletionSource<ServerProbeResult> result) : Java.Lang.Object, IServiceConnection
     {
         private volatile bool closed;
         internal void Close() => closed = true;
@@ -141,23 +137,17 @@ internal static class AndroidProbeServiceBridge
         {
             if (closed) return;
             if (service is null) OnNullBinding(name);
-            else
-            {
-                try { service.LinkToDeath(this, 0); Binder.TrySetResult(service); }
-                catch (RemoteException) { LostService(); }
-            }
+            else Binder.TrySetResult(service);
         }
 
         public void OnServiceDisconnected(ComponentName? name) => LostService();
         public void OnBindingDied(ComponentName? name) => LostService();
         public void OnNullBinding(ComponentName? name) { if (!closed) Binder.TrySetException(Unavailable()); }
-        public void BinderDied() => LostService();
 
         private void LostService()
         {
-            if (closed) return;
-            Exited.TrySetResult();
-            if (!Binder.TrySetException(ServiceStopped()))
+            if (closed || !Exited.TrySetResult()) return;
+            if (!Binder.TrySetException(ServiceStopped()) && !result.Task.IsCompleted)
                 _ = AndroidProbeConcurrency.FailAfterPendingReplyAsync(result, ServiceStopped(), Task.Delay(150));
         }
     }
@@ -172,10 +162,10 @@ internal static class AndroidProbeServiceBridge
         public override void HandleMessage(Message message)
         {
             if (closed) return;
-            if (message.What == Ready) { ProcessId.TrySetResult(message.Arg1); return; }
-            if (message.What != Result) return;
             try
             {
+                if (message.What == Ready) { ProcessId.TrySetResult(message.Arg1); return; }
+                if (message.What != Result) return;
                 var payload = message.Data?.GetString(Payload);
                 var result = payload is null ? null : JsonSerializer.Deserialize(payload, DiTunnelJsonContext.Default.ServerProbeResult);
                 if (result is null) throw Unavailable();

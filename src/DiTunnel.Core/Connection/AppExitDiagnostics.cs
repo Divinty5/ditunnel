@@ -42,8 +42,12 @@ public sealed record AppExitDiagnostics(string Platform, string ClientVersion, D
     {
         try
         {
+            var linkage = ExceptionCode(error) == "Java.Lang.LinkageError";
             return (new System.Diagnostics.StackTrace(error, false).GetFrames() ?? [])
-                .Select(frame => frame.GetMethod()).Where(method => method?.DeclaringType?.Namespace?.StartsWith("DiTunnel", StringComparison.Ordinal) == true)
+                .Select(frame => frame.GetMethod()).Where(method => method?.DeclaringType?.Namespace is { } ns
+                    && (ns.StartsWith("DiTunnel", StringComparison.Ordinal) || linkage &&
+                        (ns.StartsWith("Java.Interop", StringComparison.Ordinal) || ns.StartsWith("Android.", StringComparison.Ordinal)
+                         || ns.StartsWith("Avalonia.", StringComparison.Ordinal))))
                 .Select(method => (method!.DeclaringType!.FullName + "." + method.Name).Replace('<', '_').Replace('>', '_'))
                 .Where(IsCode).Take(8).ToArray();
         }
@@ -76,7 +80,7 @@ public sealed record AppExitDiagnostics(string Platform, string ClientVersion, D
         + (ReasonCode == 0 ? Platform == "Android" ? "\nAndroid не уточнил причину завершения." : "\nПричина завершения недоступна. Время — последнее известное событие." : "")
         + (ExceptionType is { } type && IsCode(type) ? $"\nТип исключения: {type}" : "")
         + (NativeCrash is { } native ? NativeText(NativeCrashDiagnostics.Clean(native)) : "")
-        + (ManagedFrames is { Length: > 0 } frames ? "\nКадры Di-Tunnel без параметров и путей:\n" + string.Join("\n", frames.Where(IsCode).Take(8)) : "");
+        + (ManagedFrames is { Length: > 0 } frames ? "\nТипы и методы без параметров и путей:\n" + string.Join("\n", frames.Where(IsCode).Take(8)) : "");
     private static string NativeText(NativeCrashDiagnostics native) =>
         $"\nПодробности NativeCrash: {native.Availability}"
         + (native.Availability == "Available" ? $"\nСигнал: {native.SignalName} ({native.Signal}); код: {native.SignalCode}; память: {native.MemoryError}"

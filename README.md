@@ -14,7 +14,7 @@ Di-Tunnel — VPN-клиент с открытым исходным кодом �
 
 ## Скачать
 
-**Стабильный выпуск для всех платформ** — [Di-Tunnel 0.7.6](https://github.com/Divinty5/ditunnel/releases/tag/v0.7.6) · [изменения и известные ограничения](docs/release-0.7.6.md). Обновление доступно через приложение или установку пакета поверх имеющейся версии.
+**Стабильный выпуск для всех платформ** — [Di-Tunnel 0.7.7](https://github.com/Divinty5/ditunnel/releases/tag/v0.7.7) · [изменения и известные ограничения](docs/release-0.7.7.md). Обновление доступно через приложение или установку пакета поверх имеющейся версии.
 
 Скачайте пакет для своей системы и соседний файл с контрольной суммой SHA-256. Если в последнем выпуске нет пакета для вашей платформы, выберите последний стабильный выпуск, где он есть. [Последний общий релиз](https://github.com/Divinty5/ditunnel/releases/latest) · [Все выпуски](https://github.com/Divinty5/ditunnel/releases).
 
@@ -44,7 +44,7 @@ Di-Tunnel — VPN-клиент с открытым исходным кодом �
 
 ## Документация
 
-[Общий релиз 0.7.6](docs/release-0.7.6.md) · [История диагностики Android](docs/android-crash-history.md) · [Перенос исправлений на Windows и Linux](docs/desktop-0.7.3-porting.md).
+[Общий релиз 0.7.7](docs/release-0.7.7.md) · [История диагностики Android](docs/android-crash-history.md) · [Перенос исправлений на Windows и Linux](docs/desktop-0.7.3-porting.md).
 
 [Руководство пользователя](docs/user-guide.md) · [Установка Ubuntu](docs/linux-installation.md) · [Архитектура](docs/architecture.md) · [Сборка и публикация](docs/build-and-release.md) · [Каталог документации](docs/README.md).
 
