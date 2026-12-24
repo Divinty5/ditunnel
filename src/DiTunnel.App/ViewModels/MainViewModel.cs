@@ -91,16 +91,19 @@ public sealed partial class MainViewModel : ViewModelBase
     public string PowerText => IsCancellingConnection ? "Отменяем" : CanCancelConnection ? "Отменить" : ConnectionState == VpnConnectionState.Connected ? "Отключить" : "Подключить";
     public string CopyErrorText => "⧉";
     public bool HasConnectionError => ConnectionState == VpnConnectionState.Error && !string.IsNullOrWhiteSpace(Notice)
-        || IsSubscriptionExhausted || noticeDiagnostics is not null || SelectedProbeDiagnostics is not null || Notice.Contains("Метод:", StringComparison.Ordinal);
+        || IsSubscriptionExhausted || noticeDiagnostics is not null || SelectedProbeDiagnostics is not null || Notice.Contains("Метод:", StringComparison.Ordinal)
+        || !string.IsNullOrEmpty(engine?.NetworkRecoveryReport);
     private ProbeDiagnostics? SelectedProbeDiagnostics =>
         SelectedProfile is { } server && probeHistory.Find(server.Profile) is { } snapshot
             ? snapshot.ConnectionResult?.Diagnostics ?? snapshot.Diagnostics : null;
     private string DiagnosticNotice => IsSubscriptionExhausted ? SubscriptionAccess.ExhaustedMessage + "\n" + Notice : Notice;
-    public string DiagnosticText => noticeDiagnostics is { } current
+    private string ConnectionDiagnosticText => noticeDiagnostics is { } current
         ? $"{DiagnosticNotice}\n\n{current.ToDisplayString()}"
         : !noticeDescribesOperation && ConnectionState != VpnConnectionState.Error &&
             !Notice.Contains("Метод:", StringComparison.Ordinal) && SelectedProbeDiagnostics is { } previous
                 ? $"{DiagnosticNotice}\n\nПоследняя проверка выбранного профиля:\n{previous.ToDisplayString()}" : DiagnosticNotice;
+    public string DiagnosticText => engine?.NetworkRecoveryReport is { Length: > 0 } recovery
+        ? $"{ConnectionDiagnosticText}\n\n{recovery}" : ConnectionDiagnosticText;
     public string DisplayNotice => IsSubscriptionExhausted ? SubscriptionAccess.ExhaustedMessage : Notice.Split('\n', 2)[0];
     partial void OnNoticeChanged(string value)
     {

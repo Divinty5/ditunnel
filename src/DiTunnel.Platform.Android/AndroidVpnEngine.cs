@@ -24,6 +24,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     private CancellationTokenSource? networkChangeCancellation;
     private PhysicalNetworkCallback? networkCallback;
     private RuntimeNetworkCallback? runtimeNetworkCallback;
+    private readonly AndroidNetworkRecoveryDiagnostics networkRecovery;
     private CancellationTokenSource? recoveryCancellation;
     private readonly object networkSignalLock = new();
     private TaskCompletionSource networkChanged = NewNetworkSignal();
@@ -44,6 +45,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         activeProfile = AndroidVpnRuntimeState.ReadActiveProfile(this.context);
         AndroidVpnServiceBridge.Register(this.context);
         AndroidVpnServiceBridge.StatusReceived += OnServiceStatusReceived;
+        networkRecovery = new(this.context.GetSystemService(Context.ConnectivityService) as ConnectivityManager);
         RegisterNetworkMonitor();
         if (status.State == VpnConnectionState.Connected) StartHealthMonitor();
         else if (CanRecoverAfterSystemStop) _ = RecoverConnectionAsync();
@@ -67,6 +69,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     public bool RequiresAdministrator => false;
     public bool IsNetworkProtectionActive => AndroidVpnRuntimeState.IsVpnProcessRunning(context);
     public bool ManagesTunnelHealth => true;
+    public string NetworkRecoveryReport => networkRecovery.Report;
     public event EventHandler<VpnStatus>? StatusChanged;
     // Owned by the foreground control service, independently of an Activity. A fresh
     // native process is started explicitly; Sticky restart is only the OS fallback.
@@ -126,6 +129,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         {
             if (status.State is not (VpnConnectionState.Disconnected or VpnConnectionState.Error))
                 throw new InvalidOperationException("VPN уже подключается или подключён.");
+            networkRecovery.Interrupt();
             SetStatus(new(VpnConnectionState.Connecting, "Запрашиваем разрешение Android на VPN…"));
             var networkCheck = System.Diagnostics.Stopwatch.StartNew();
             if (!await HasAvailablePhysicalNetworkAsync(cancellationToken))
@@ -163,9 +167,13 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         try
         {
             if (status.State == VpnConnectionState.Disconnected && !AndroidVpnRuntimeState.IsVpnProcessAlive(context)) return;
+            var observe = status.State == VpnConnectionState.Connected;
+            if (observe) networkRecovery.Begin(networkCallback?.SingleAvailableNetworkHandle);
             SetStatus(new(VpnConnectionState.Disconnecting, "Останавливаем VPN…"));
             StopHealthMonitor();
-            await StopCoreAsync(cancellationToken);
+            var stopped = false;
+            try { await StopCoreAsync(cancellationToken, observe); stopped = true; }
+            finally { if (observe) networkRecovery.StopFinished(stopped); }
             activeProfile = null;
             SetStatus(new(VpnConnectionState.Disconnected, "VPN отключён."));
         }
@@ -182,6 +190,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         cancellationToken = operation.Token;
         try
         {
+            networkRecovery.Interrupt();
             SetStatus(new(VpnConnectionState.Reconnecting, $"Останавливаем текущий туннель перед переключением на {profile.DisplayName}…"));
             StopHealthMonitor();
             await StopCoreAsync(cancellationToken);
@@ -236,6 +245,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         if (status.State != VpnConnectionState.Disconnected)
             await DisconnectAsync(CancellationToken.None);
         UnregisterNetworkMonitor();
+        networkRecovery.Dispose();
         AndroidVpnServiceBridge.StatusReceived -= OnServiceStatusReceived;
         lifetime.Dispose();
         lifecycle.Dispose();
@@ -353,9 +363,9 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
             : new(VpnConnectionState.Error, message, Probe: failure));
     }
 
-    private async Task StopCoreAsync(CancellationToken cancellationToken)
+    private async Task StopCoreAsync(CancellationToken cancellationToken, bool observe = false)
     {
-        try { await StopNativeSessionAsync(cancellationToken); }
+        try { await StopNativeSessionAsync(cancellationToken, observe); }
         finally
         {
             // STOP may time out after a native crash. Clear the recovery owner even
@@ -364,16 +374,21 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         }
     }
 
-    private async Task StopNativeSessionAsync(CancellationToken cancellationToken)
+    private async Task StopNativeSessionAsync(CancellationToken cancellationToken, bool observe)
     {
         // RunningAppProcesses is deliberately incomplete on current Android versions and
         // some vendor firmwares. It must never be used as a condition for sending STOP:
         // otherwise the UI becomes disconnected while VpnService keeps its TUN descriptor.
         var completion = AndroidVpnServiceBridge.ExpectStop();
         context.StartService(new Intent(context, typeof(DiTunnelVpnService)).SetAction(DiTunnelVpnService.ActionStop));
-        try { _ = await completion.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken); }
+        try
+        {
+            _ = await completion.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+            if (observe) networkRecovery.Acknowledge(true);
+        }
         catch (TimeoutException)
         {
+            if (observe) networkRecovery.Acknowledge(false);
             // A blocked/crashed native runtime cannot acknowledge STOP. Terminating
             // our isolated process still closes all its sockets and TUN descriptors.
             AndroidVpnRuntimeState.TerminateVpnProcess(context);
@@ -449,7 +464,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         _ = builder.AddCapability(NetCapability.NotVpn);
         var request = builder.Build() ?? throw new InvalidOperationException("Android не создал запрос наблюдения за сетью.");
         manager.RegisterNetworkCallback(request, callback);
-        runtimeNetworkCallback = new RuntimeNetworkCallback(ScheduleRuntimeRefresh);
+        runtimeNetworkCallback = new RuntimeNetworkCallback(ScheduleRuntimeRefresh, networkRecovery.ObserveVpn);
         using var vpnBuilder = new global::Android.Net.NetworkRequest.Builder();
         manager.RegisterNetworkCallback(vpnBuilder.RemoveCapability(NetCapability.NotVpn)!
             .AddTransportType(global::Android.Net.TransportType.Vpn)!.Build()!, runtimeNetworkCallback);
@@ -664,6 +679,10 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         {
             get { lock (gate) return availableNetworks.Count > 0; }
         }
+        public long? SingleAvailableNetworkHandle
+        {
+            get { lock (gate) return availableNetworks.Count == 1 ? availableNetworks.Single() : null; }
+        }
 
         public override void OnAvailable(global::Android.Net.Network network)
         {
@@ -693,10 +712,20 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         }
     }
 
-    private sealed class RuntimeNetworkCallback(Action changed) : ConnectivityManager.NetworkCallback
+    private sealed class RuntimeNetworkCallback(Action changed, Action<bool> observeVpn) : ConnectivityManager.NetworkCallback
     {
-        public override void OnAvailable(global::Android.Net.Network network) => changed();
-        public override void OnLost(global::Android.Net.Network network) => changed();
+        private readonly object gate = new();
+        private readonly HashSet<long> vpnNetworks = [];
+        public override void OnAvailable(global::Android.Net.Network network)
+        {
+            lock (gate) { vpnNetworks.Add(network.NetworkHandle); observeVpn(vpnNetworks.Count > 0); }
+            changed();
+        }
+        public override void OnLost(global::Android.Net.Network network)
+        {
+            lock (gate) { vpnNetworks.Remove(network.NetworkHandle); observeVpn(vpnNetworks.Count > 0); }
+            changed();
+        }
         public override void OnCapabilitiesChanged(global::Android.Net.Network network, global::Android.Net.NetworkCapabilities capabilities) => changed();
     }
 }

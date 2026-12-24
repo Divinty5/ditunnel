@@ -20,6 +20,7 @@ public sealed class ConnectionInteractionTests
         public event EventHandler<VpnStatus>? StatusChanged { add { } remove { } }
         public bool RequiresAdministrator => false;
         public bool IsNetworkProtectionActive => Status.State == VpnConnectionState.Connected;
+        public string NetworkRecoveryReport { get; set; } = "";
         public bool FailCleanup;
         public bool HangCleanup;
         public bool Cancelled;
@@ -482,6 +483,18 @@ public sealed class ConnectionInteractionTests
         vm.ConnectionState = VpnConnectionState.Error;
         Assert.True(vm.HasConnectionError);
         Assert.Equal("⧉", vm.CopyErrorText);
+    }
+
+    [Fact] public void ExistingCopyButtonIncludesRecoveryReportEvenWhileDisconnected()
+    {
+        var engine = new Engine { NetworkRecoveryReport = "Восстановление сети после VPN\nОтвет STOPPED: да" };
+        var vm = new MainViewModel(engine, new Store()) { Notice = "VPN отключён." };
+        Assert.True(vm.HasConnectionError);
+        Assert.Equal("VPN отключён.\n\n" + engine.NetworkRecoveryReport, vm.DiagnosticText);
+        vm.ConnectionState = VpnConnectionState.Error;
+        vm.Notice = "HTTPS · Тайм-аут";
+        Assert.Equal("HTTPS · Тайм-аут\n\n" + engine.NetworkRecoveryReport, vm.DiagnosticText);
+        Assert.Equal("HTTPS · Тайм-аут", vm.DisplayNotice);
     }
 
     private sealed class SwitchingEngine : IProfileVpnEngine
