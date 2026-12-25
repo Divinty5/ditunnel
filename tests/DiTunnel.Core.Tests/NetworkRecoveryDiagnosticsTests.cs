@@ -1,9 +1,28 @@
 using DiTunnel.Core.Connection;
+using DiTunnel.Platform.Android;
 
 namespace DiTunnel.Core.Tests;
 
 public sealed class NetworkRecoveryDiagnosticsTests
 {
+    [Fact]
+    public async Task PreviousSuccessfulShutdownCannotAcknowledgeNewFailedShutdown()
+    {
+        var first = new AndroidStopRequest();
+        Assert.True(first.Confirm(first.Id, true));
+        Assert.True(await first.Reply);
+        var second = new AndroidStopRequest();
+        Assert.False(second.Confirm(first.Id, true));
+        Assert.False(second.Reply.IsCompleted);
+        Assert.True(second.Confirm(second.Id, false));
+        Assert.False(second.Confirm(second.Id, true));
+        var report = new NetworkRecoveryDiagnostics(DateTimeOffset.UnixEpoch, 500, true, true,
+            RecoveryNetworkTransport.Mobile, false, true, 235, 5000, true, false, await second.Reply).ToDisplayString();
+        Assert.Contains("Ответ STOPPED: да", report);
+        Assert.Contains("Успешный ответ stopXray: нет", report);
+        Assert.DoesNotContain(second.Id, report);
+    }
+
     [Fact]
     public void ObservesRemovalAndFirstValidatedPhysicalNetwork()
     {
@@ -40,6 +59,7 @@ public sealed class NetworkRecoveryDiagnosticsTests
         var report = new NetworkRecoveryDiagnostics(DateTimeOffset.UnixEpoch, 500, false, null,
             RecoveryNetworkTransport.Mobile, null, false, null, 800, true, true).ToDisplayString();
         Assert.Contains("Ответ STOPPED: нет", report);
+        Assert.Contains("Успешный ответ stopXray: неизвестно", report);
         Assert.Contains("VPN-сеть исчезла из событий Android: неизвестно", report);
         Assert.Contains("Интернет подтверждён Android (VALIDATED): нет", report);
         Assert.Contains("прервано новым подключением", report);

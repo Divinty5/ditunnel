@@ -24,13 +24,14 @@ public readonly record struct NetworkRecoveryState(bool SawVpn, bool? VpnRemoved
 public sealed record NetworkRecoveryDiagnostics(DateTimeOffset StartedAt, long? StopMilliseconds,
     bool? StopAcknowledged, bool? VpnNetworkRemoved, RecoveryNetworkTransport Transport,
     bool? NetworkChanged, bool? Validated, long? FirstValidatedMilliseconds, long ObservedMilliseconds,
-    bool ObservationFinished, bool Interrupted)
+    bool ObservationFinished, bool Interrupted, bool? XrayStopped = null)
 {
     private static string Answer(bool? value) => value switch { true => "да", false => "нет", _ => "неизвестно" };
     public string ToDisplayString() =>
         $"Отключение: {StartedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}\n"
         + $"Остановка VPN (включая ожидание завершения): {(StopMilliseconds is { } stop ? $"{stop} мс" : "не завершена")}\n"
         + $"Ответ STOPPED: {Answer(StopAcknowledged)}\n"
+        + $"Успешный ответ stopXray: {Answer(XrayStopped)}\n"
         + $"VPN-сеть исчезла из событий Android: {Answer(VpnNetworkRemoved)}\n"
         + $"Физическая сеть по умолчанию: {Transport switch { RecoveryNetworkTransport.Mobile => "Mobile", RecoveryNetworkTransport.Wifi => "Wi-Fi", RecoveryNetworkTransport.Ethernet => "Ethernet", RecoveryNetworkTransport.Other => "другая", _ => "не определена" }}\n"
         + $"Смена идентификатора физической сети: {Answer(NetworkChanged)}\n"

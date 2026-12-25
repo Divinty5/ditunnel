@@ -10,6 +10,8 @@
     <Compile Include="..\..\src\DiTunnel.Platform.Android\AdaptiveProbeGate.cs" Link="AdaptiveProbeGate.cs" />
     <Compile Include="..\..\src\DiTunnel.Platform.Android\NativeRuntimeWarmup.cs" Link="NativeRuntimeWarmup.cs" />
     <Compile Include="..\..\src\DiTunnel.Platform.Android\LibXrayInvocation.cs" Link="LibXrayInvocation.cs" />
+    <Compile Include="..\..\src\DiTunnel.Platform.Android\AndroidXraySession.cs" Link="AndroidXraySession.cs" />
+    <Compile Include="..\..\src\DiTunnel.Platform.Android\AndroidHealthMonitorTokens.cs" Link="AndroidHealthMonitorTokens.cs" />
     <Compile Include="..\..\src\DiTunnel.Platform.Android\AndroidProbeConcurrency.cs" Link="AndroidProbeConcurrency.cs" />
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

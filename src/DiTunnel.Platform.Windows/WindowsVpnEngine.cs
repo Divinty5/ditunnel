@@ -24,8 +24,18 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
     private bool stopping;
     private bool cleanupFailed;
     private double? delayMilliseconds;
-    private ImportedProfile? reconnectProfile;
-    private IPAddress? reconnectServerAddress;
+    internal sealed class ReconnectTarget(ImportedProfile profile, IPAddress? address)
+    {
+        internal ImportedProfile Profile { get; } = profile;
+        internal IPAddress? Address { get; } = address;
+
+        // A retained firewall may prevent fresh DNS resolution. Never substitute
+        // the failed server's address for a different or edited profile.
+        internal IPAddress? AddressFor(ImportedProfile next) =>
+            Profile.Kind == next.Kind && Profile.Content == next.Content ? Address : null;
+    }
+
+    private volatile ReconnectTarget? reconnectTarget;
     private CancellationTokenSource reconnectCancellation = new();
     private readonly SemaphoreSlim physicalNetworkAvailable = new(0, 1);
     private int exhaustedRecoveryArmed;
@@ -68,7 +78,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         try
         {
             if (Status.State != VpnConnectionState.Connected || host is not { HasExited: false } ||
-                sessionDirectory is null || reconnectProfile?.Content != profile.Content ||
+                sessionDirectory is null || reconnectTarget?.Profile.Content != profile.Content ||
                 !AmneziaWgProfileConverter.IsAmneziaWg(profile)) return null;
             var port = int.Parse(await File.ReadAllTextAsync(Path.Combine(sessionDirectory, "amneziawg.ready"), cancellationToken), System.Globalization.CultureInfo.InvariantCulture);
             using var config = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(sessionDirectory, "amneziawg.json"), cancellationToken));
@@ -101,25 +111,31 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         SubscriptionAccess.EnsureAvailable(profile);
         await ValidateOperationAsync(profile, cancellationToken);
         CancelReconnect();
-        reconnectProfile = profile;
         var preserveProtection = connectionPolicy().Normalize().KillSwitchEnabled && IsNetworkProtectionActive;
-        await ConnectWithAttemptsAsync(profile, cancellationToken, preserveProtection,
-            preserveProtection ? reconnectServerAddress : null);
+        var knownAddress = preserveProtection ? reconnectTarget?.AddressFor(profile) : null;
+        reconnectTarget = new(profile, knownAddress);
+        await ConnectWithAttemptsAsync(profile, cancellationToken, preserveProtection, knownAddress);
     }
 
     public async Task SwitchAsync(ImportedProfile profile, CancellationToken cancellationToken = default)
     {
         SubscriptionAccess.EnsureAvailable(profile);
         await ValidateOperationAsync(profile, cancellationToken);
-        if (!connectionPolicy().Normalize().KillSwitchEnabled || host is null || !IsNetworkProtectionActive)
+        if (!connectionPolicy().Normalize().KillSwitchEnabled || !IsNetworkProtectionActive)
         {
             await DisconnectAsync(cancellationToken);
             await ConnectAsync(profile, cancellationToken);
             return;
         }
+        if (host is null)
+        {
+            // After a failed attempt there is no tunnel to tear down. Explicit
+            // Disconnect would also remove the retained blocking filters.
+            await ConnectAsync(profile, cancellationToken);
+            return;
+        }
 
         CancelReconnect();
-        reconnectProfile = profile;
         IPAddress transitionAddress;
         SplitRoutePlan transitionRoutes;
         await gate.WaitAsync(cancellationToken);
@@ -149,7 +165,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         }
         finally { gate.Release(); }
 
-        reconnectServerAddress = transitionAddress;
+        reconnectTarget = new(profile, transitionAddress);
         // A failed replacement must preserve already armed protection. Explicit
         // Disconnect (including the UI cancel command) owns filter removal.
         await ConnectWithAttemptsAsync(profile, cancellationToken, preserveKillSwitch: true, transitionAddress, transitionRoutes);
@@ -211,7 +227,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             timeout.CancelAfter(TimeSpan.FromSeconds(75));
             var address = knownServerAddress ?? (await Dns.GetHostAddressesAsync(configuration.ServerHost, timeout.Token)).FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork)
                 ?? throw new NotSupportedException("Для сервера пока требуется IPv4-адрес.");
-            reconnectServerAddress = address;
+            reconnectTarget = new(profile, address);
             var (splitAddresses, directAddresses) = await routes.ResolveAsync(timeout.Token);
             sessionDirectory = WindowsRuntime.CreateSession();
             var configPath = Path.Combine(sessionDirectory, "config.json");
@@ -515,15 +531,16 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
 
     private void QueueReconnect(VpnRecoveryReason reason)
     {
-        var profile = reconnectProfile;
-        if (reason == VpnRecoveryReason.None || profile is null || connectionAttemptRunning) return;
+        var target = reconnectTarget;
+        if (reason == VpnRecoveryReason.None || target is null || connectionAttemptRunning) return;
+        var profile = target.Profile;
         var token = reconnectCancellation.Token;
         _ = Task.Run(async () =>
         {
             try
             {
                 await WaitForPhysicalNetworkAsync(token);
-                await ConnectWithAttemptsAsync(profile, token, connectionPolicy().Normalize().KillSwitchEnabled && IsNetworkProtectionActive, reconnectServerAddress);
+                await ConnectWithAttemptsAsync(profile, token, connectionPolicy().Normalize().KillSwitchEnabled && IsNetworkProtectionActive, target.Address);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (ConnectionAttemptsExhaustedException) { ArmRecoveryAfterNetworkReturns(profile, reason); }
@@ -547,7 +564,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                 Interlocked.Exchange(ref exhaustedRecoveryArmed, 0);
                 await ConnectWithAttemptsAsync(profile, token,
                     preserveKillSwitch: connectionPolicy().Normalize().KillSwitchEnabled && IsNetworkProtectionActive,
-                    knownServerAddress: reconnectServerAddress);
+                    knownServerAddress: reconnectTarget?.AddressFor(profile));
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch
@@ -597,8 +614,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
     public async Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
         CancelReconnect();
-        reconnectProfile = null;
-        reconnectServerAddress = null;
+        reconnectTarget = null;
         await gate.WaitAsync(cancellationToken);
         try
         {

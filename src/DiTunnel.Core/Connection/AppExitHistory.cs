@@ -27,7 +27,7 @@ public static class AppExitHistory
     private static readonly HashSet<string> Codes = new(StringComparer.Ordinal)
     { "", "Xray", "AWG", "HTTPS", "Fast", "None", "Timeout", "Connection", "Tls", "Dns", "Configuration", "Runtime", "RuntimeApi", "RuntimeAssets", "Offline", "Internal", "ControlService", "ServiceStopped", "Cancelled", "Other", "Unknown", "Disconnected", "Connecting", "Connected", "Disconnecting", "Reconnecting", "Error", "JniObserved", "Terminating", "LowMemory" };
     private static readonly HashSet<string> Stages = new(StringComparer.Ordinal)
-    { "", "UI", "TUN", "Сеть", "Транспорт AWG", "Xray", "AmneziaWG", "Handshake AWG", "TLS", "HTTPS", "HTTP", "TCP", "VPN", "Import", "Refresh", "Storage", "QR", "Профиль", "DNS сервера", "DNS контрольного адреса", "Подключение к серверу", "Служба проверки", "Служба VPN", "Защита сокета", "Привязка сокета" };
+    { "", "UI", "Tray", "TUN", "Сеть", "Транспорт AWG", "Xray", "AmneziaWG", "Handshake AWG", "TLS", "HTTPS", "HTTP", "TCP", "VPN", "Import", "Refresh", "Storage", "QR", "Профиль", "DNS сервера", "DNS контрольного адреса", "Подключение к серверу", "Служба проверки", "Служба VPN", "Защита сокета", "Привязка сокета" };
     public static bool IsDetail(string value) => value is "Unavailable" or "MemoryPressure" or "OutOfMemory" or "SegmentationFault" or "AbortSignal" or "NotResponding" or "ForceStop" or "PackageUpdate";
     public static string SafeRole(string value) => value is "Main" or "Vpn" or "Awg" or "AwgProbe" or "Probe" or "Probe2" or "Probe3" or "Probe4" or "Probe5" or "Control" ? value : "Unknown";
     public static string DeviceText(string? value) => value is { Length: > 0 and <= 96 }

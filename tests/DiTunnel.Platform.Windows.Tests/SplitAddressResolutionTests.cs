@@ -1,11 +1,25 @@
 using System.Net;
 using System.Net.Sockets;
 using DiTunnel.Core.Connection;
+using DiTunnel.Core.Profiles;
 
 namespace DiTunnel.Platform.Windows.Tests;
 
 public sealed class SplitAddressResolutionTests
 {
+    [Fact]
+    public void RetainedProtectionDoesNotReuseAnotherProfilesEndpoint()
+    {
+        var failed = new ImportedProfile("Server", "AmneziaWG", "Endpoint = 192.0.2.1:51820");
+        var cached = new WindowsVpnEngine.ReconnectTarget(failed, IPAddress.Parse("192.0.2.1"));
+        var replacement = failed with { Content = "Endpoint = 203.0.113.2:51820" };
+        Assert.Equal(cached.Address, cached.AddressFor(failed with { Name = "Renamed" }));
+        Assert.Null(cached.AddressFor(replacement));
+        Assert.Null(cached.AddressFor(failed with { Kind = "Other" }));
+        var pending = new WindowsVpnEngine.ReconnectTarget(replacement, cached.AddressFor(replacement));
+        Assert.Null(pending.AddressFor(replacement));
+    }
+
     [Theory]
     [InlineData(SplitTunnelMode.BypassSelected)]
     [InlineData(SplitTunnelMode.ProxySelected)]

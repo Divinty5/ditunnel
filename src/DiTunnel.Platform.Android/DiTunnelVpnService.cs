@@ -37,7 +37,12 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
     private readonly SemaphoreSlim lifecycle = new(1, 1);
     private ParcelFileDescriptor? tunnel;
     private XrayDialerController? dialerController;
+    private AndroidXraySession? xraySession;
     private volatile bool xrayRunning;
+    private volatile bool destroyed;
+    private bool terminalReportSent;
+    private string? stopRequest;
+    private bool? xrayStopped;
     private AndroidAwgBridgeClient? amneziaRuntime;
     private Intent? startIntent;
     private CancellationTokenSource? starting;
@@ -93,6 +98,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
         StartInForeground();
         if (intent?.Action == ActionStop)
         {
+            stopRequest ??= intent.GetStringExtra(AndroidVpnServiceBridge.ExtraStopRequest);
             stopRequested = true;
             StopNetworkMonitor();
             starting?.Cancel();
@@ -123,6 +129,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
 
     public override void OnDestroy()
     {
+        destroyed = true;
         if (socketDiagnosticsReceiver is not null)
         {
             try { UnregisterReceiver(socketDiagnosticsReceiver); } catch { }
@@ -131,13 +138,32 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
         if (wakeRelay is not null) { try { UnregisterReceiver(wakeRelay); } catch { } wakeRelay.Dispose(); wakeRelay = null; }
         starting?.Cancel();
         StopNetworkMonitor();
-        if (OwnsRecovery) AndroidVpnRuntimeState.SetRecovering(this);
-        else AndroidVpnRuntimeState.Clear(this);
-        CloseTunnel();
         StopForeground(StopForegroundFlags.Remove);
-        if (OwnsRecovery) AndroidVpnServiceBridge.PublishRecovering(this);
-        else AndroidVpnServiceBridge.PublishStopped(this);
+        _ = FinishDestroyAsync();
         base.OnDestroy();
+    }
+
+    private async Task FinishDestroyAsync()
+    {
+        // OnRevoke can trigger destruction while Run/Stop is still using the TUN.
+        await lifecycle.WaitAsync();
+        try
+        {
+            if (terminalReportSent) return;
+            await CloseTunnelAsync();
+            if (OwnsRecovery)
+            {
+                AndroidVpnRuntimeState.SetRecovering(this);
+                AndroidVpnServiceBridge.PublishRecovering(this);
+            }
+            else
+            {
+                AndroidVpnRuntimeState.Clear(this);
+                terminalReportSent = true;
+                AndroidVpnServiceBridge.PublishStopped(this, TerminateVpnProcess, stopRequest, xrayStopped);
+            }
+        }
+        finally { lifecycle.Release(); }
     }
 
     private async Task StartTunnelAsync()
@@ -147,6 +173,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
         var manualRequest = startIntent?.Action == ActionStart;
         try
         {
+            if (destroyed || terminalReportSent) return;
             if (xrayRunning || amneziaRuntime is not null)
             {
                 AndroidVpnServiceBridge.PublishStarted(this, amneziaRuntime?.Handshake);
@@ -157,7 +184,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             persisted ??= await Task.Run(() => new AndroidVpnResumeStore(this).Load());
             startIntent = null;
             var saved = persisted ?? throw new InvalidOperationException("Сначала подключите VPN вручную, чтобы сохранить профиль для постоянного VPN.");
-            if (stopRequested) throw new System.OperationCanceledException();
+            if (stopRequested || destroyed) throw new System.OperationCanceledException();
             var request = (Profile: saved.Profile, SplitTunnelPolicy: new DiTunnel.Core.Connection.SplitTunnelPolicy(saved.Mode, saved.Domains, saved.Processes),
                 saved.BlockAds, saved.StrictAdBlocking, saved.Ipv4Only);
             SubscriptionAccess.EnsureAvailable(request.Profile);
@@ -220,7 +247,6 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             dialerController = new XrayDialerController(this, physicalNetwork.NetworkHandle);
             global::LibXray.LibXray.RegisterDialerController(dialerController);
             global::LibXray.LibXray.RegisterListenerController(dialerController);
-            global::LibXray.LibXray.SetDNS(dialerController, "1.1.1.1:53");
 
             var xrayPolicy = PolicyForXray(request.SplitTunnelPolicy);
             var assetDirectory = request.BlockAds ? EnsureXrayAssets() : null;
@@ -229,27 +255,26 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
                 tunnel.Fd, assetDirectory);
             starting.Token.ThrowIfCancellationRequested();
             Stage(VpnStartupStage.Xray);
-            var started = await Task.Run(() => XrayRuntime.Run(configuration), starting.Token);
-            if (!started) throw new AndroidProbeException("Xray", "Runtime");
+            xraySession = new AndroidXraySession(XrayRuntime, () => global::LibXray.LibXray.ResetDNS());
+            await xraySession.StartAsync(() => global::LibXray.LibXray.SetDNS(dialerController, "1.1.1.1:53"),
+                configuration, starting.Token);
             xrayRunning = true;
             starting.Token.ThrowIfCancellationRequested();
             Stage(VpnStartupStage.Connected);
             await Task.Run(() => new AndroidVpnResumeStore(this).Save(saved), starting.Token);
+            starting.Token.ThrowIfCancellationRequested();
+            StartNetworkMonitor();
             AndroidVpnRuntimeState.SetConnected(this, request.Profile, OwnsRecovery);
             UpdateNotification(isAmneziaWg ? "Туннель VPN запущен · AmneziaWG" : "Туннель VPN запущен");
             AndroidVpnServiceBridge.PublishStarted(this, amneziaRuntime?.Handshake);
-            StartNetworkMonitor();
         }
         catch (Exception error)
         {
             AndroidVpnRuntimeState.Clear(this);
             var handshake = amneziaRuntime?.Handshake;
-            if (amneziaRuntime is { } failedRuntime)
-            {
-                amneziaRuntime = null;
-                await failedRuntime.DisposeAsync();
-            }
-            CloseTunnel();
+            StopNetworkMonitor();
+            await CloseTunnelAsync();
+            if (destroyed) return;
             StopForeground(StopForegroundFlags.Remove);
             var failure = error is SubscriptionExhaustedException ? null
                 : AndroidProbePolicy.StartupFailure(error, startupStage.ToString(), startupWatch.Elapsed.TotalMilliseconds);
@@ -261,8 +286,9 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             {
                 var wasStopping = stopRequested;
                 stopRequested = true;
+                terminalReportSent = true;
                 StopSelf();
-                if (wasStopping) AndroidVpnServiceBridge.PublishStopped(this, TerminateVpnProcess);
+                if (wasStopping) AndroidVpnServiceBridge.PublishStopped(this, TerminateVpnProcess, stopRequest, xrayStopped);
                 else AndroidVpnServiceBridge.PublishStartFailed(this, message, failure, TerminateVpnProcess);
             }
         }
@@ -462,28 +488,15 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
         await lifecycle.WaitAsync();
         try
         {
-            if (amneziaRuntime is { } awgRuntime)
-            {
-                amneziaRuntime = null;
-                await awgRuntime.DisposeAsync();
-            }
-            // libXray does not reliably support a second runXrayFromJson after stopXray in the
-            // same Android process. Notify the UI first, then terminate the isolated :vpn process;
-            // Android will create a clean Go runtime for the next connection.
-            if (xrayRunning)
-            {
-                try { _ = XrayRuntime.Stop(); }
-                catch { /* The isolated process is terminated below even if native shutdown fails. */ }
-            }
-            if (xrayRunning) { try { global::LibXray.LibXray.ResetDNS(); } catch { } }
+            if (terminalReportSent) return;
+            await CloseTunnelAsync();
             AndroidVpnRuntimeState.Clear(this);
             StopForeground(StopForegroundFlags.Remove);
-            CloseTunnel();
+            terminalReportSent = true;
             if (stopService) StopSelf();
-            AndroidVpnServiceBridge.PublishStopped(this);
-            // The UI process terminates this isolated process only after it has received
-            // STOPPED. Killing here raced Android's asynchronous broadcast delivery and
-            // caused intermittent ten-second stop timeouts during switch/recovery.
+            // The UI normally retires this Go runtime after STOPPED. A notification
+            // stop can outlive the UI. Retire it after ordered delivery in that case too.
+            AndroidVpnServiceBridge.PublishStopped(this, TerminateVpnProcess, stopRequest, xrayStopped);
         }
         finally
         {
@@ -535,18 +548,25 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
         manager?.Notify(NotificationId, BuildNotification(text));
     }
 
-    private void CloseTunnel()
+    private async Task CloseTunnelAsync()
     {
-        if (amneziaRuntime is not null)
-        {
-            try { amneziaRuntime.Dispose(); } catch { }
-            amneziaRuntime = null;
-        }
         xrayRunning = false;
+        if (xraySession is not null)
+        {
+            await xraySession.DisposeAsync();
+            xrayStopped = xraySession.StopSucceeded;
+        }
+        xraySession = null;
         dialerController = null;
-        tunnel?.Close();
-        tunnel?.Dispose();
-        tunnel = null;
+        var awg = amneziaRuntime;
+        amneziaRuntime = null;
+        try { if (awg is not null) await awg.DisposeAsync(); }
+        finally
+        {
+            using var descriptor = tunnel;
+            tunnel = null;
+            descriptor?.Close();
+        }
     }
 
     private static void TerminateVpnProcess() => global::Android.OS.Process.KillProcess(global::Android.OS.Process.MyPid());

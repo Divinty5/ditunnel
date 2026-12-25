@@ -4,7 +4,7 @@ using DiTunnel.Core.Profiles;
 
 namespace DiTunnel.App.Tests;
 
-public sealed class UpdateAndDefaultsTests
+public sealed partial class UpdateAndDefaultsTests
 {
     [Fact]
     public void MigrationAndAutomaticInstallPreferenceSurviveSettingsReload()

@@ -10,7 +10,8 @@ public sealed class LinuxVpnCoordinator(Func<ILinuxVpnSession> createSession, Fu
     private Operation? active;
     private bool stopping;
     private bool recovering;
-    private bool switching;
+    private Operation? switchingFrom;
+    private bool switching => switchingFrom is not null;
     private bool retainedProtection;
     public bool ProtectionActive { get { lock (gate) return active?.Session?.IsProtectionActive == true || retainedProtection; } }
     public void RecordRetainedProtection()
@@ -133,21 +134,30 @@ public sealed class LinuxVpnCoordinator(Func<ILinuxVpnSession> createSession, Fu
         Func<CancellationToken, Task<bool>> authorize, LinuxVpnPolicy policy)
     {
         Operation operation;
+        CancellationToken ownerToken;
+        ILinuxVpnSession session;
         lock (gate)
         {
             operation = active ?? throw new InvalidOperationException("Нет активной сессии VPN.");
             if (operation.Sender != sender || operation.Id != id) throw new UnauthorizedAccessException();
-            if (stopping || recovering || switching || !operation.Ready.Task.IsCompletedSuccessfully) throw new InvalidOperationException();
-            switching = true;
+            if (stopping || recovering || switching || status.State != VpnConnectionState.Connected ||
+                !operation.Ready.Task.IsCompletedSuccessfully) throw new InvalidOperationException();
+            ownerToken = operation.Cancellation.Token;
+            session = operation.Session ?? throw new InvalidOperationException();
+            switchingFrom = operation;
         }
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ownerToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(90));
             if (!await authorize(timeout.Token).ConfigureAwait(false)) throw new UnauthorizedAccessException();
-            await operation.Session!.PrepareAsync(profile, policy, timeout.Token).ConfigureAwait(false);
+            timeout.Token.ThrowIfCancellationRequested();
+            await session.PrepareAsync(profile, policy, timeout.Token).ConfigureAwait(false);
             lock (gate)
             {
-                if (active != operation) throw new InvalidOperationException("Предыдущая сессия завершилась.");
+                timeout.Token.ThrowIfCancellationRequested();
+                if (active != operation || operation.Session != session || status.State != VpnConnectionState.Connected)
+                    throw new InvalidOperationException("Предыдущая сессия завершилась.");
                 // Keep the old kernel firewall and ownership journal throughout teardown.
                 operation.ReleaseProtection = false;
                 operation.Cancellation.Cancel();
@@ -163,7 +173,7 @@ public sealed class LinuxVpnCoordinator(Func<ILinuxVpnSession> createSession, Fu
             _ = RunAsync(next, profile, authorize, policy);
             await next.Ready.Task.ConfigureAwait(false);
         }
-        finally { lock (gate) switching = false; }
+        finally { lock (gate) switchingFrom = null; }
     }
 
     private async Task RunAsync(Operation operation, ImportedProfile profile, Func<CancellationToken, Task<bool>> authorize, LinuxVpnPolicy policy)
@@ -315,11 +325,12 @@ public sealed class LinuxVpnCoordinator(Func<ILinuxVpnSession> createSession, Fu
         Operation? operation;
         lock (gate)
         {
-            operation = active;
+            operation = active ?? switchingFrom;
             if (operation is null) return;
             if (operation.Sender != sender || operation.Id != id) throw new UnauthorizedAccessException();
             // A failed Connect reply must not let automatic client cleanup release a retained KS.
             operation.CancelledByClient = true;
+            if (active is null) return;
             operation.ReleaseProtection = operation.Ready.Task.IsCompletedSuccessfully;
             status = new(VpnConnectionState.Disconnecting);
             operation.Cancellation.Cancel();
@@ -351,8 +362,17 @@ public sealed class LinuxVpnCoordinator(Func<ILinuxVpnSession> createSession, Fu
     public async Task SenderDisconnectedAsync(string sender)
     {
         Operation? operation;
-        lock (gate) { operation = active; if (operation?.Sender != sender) return; }
-        try { operation.Cancellation.Cancel(); await operation.Completed.Task.ConfigureAwait(false); }
+        lock (gate)
+        {
+            // The old session may already have cleared active while SwitchAsync
+            // is still awaiting Completed. A vanished owner cannot start a successor.
+            operation = active ?? switchingFrom;
+            if (operation?.Sender != sender) return;
+            operation.CancelledByClient = true;
+            if (active is null) return;
+            operation.Cancellation.Cancel();
+        }
+        try { await operation.Completed.Task.ConfigureAwait(false); }
         catch { /* Retained error state allows an authorized recovery on the next UI launch. */ }
     }
 

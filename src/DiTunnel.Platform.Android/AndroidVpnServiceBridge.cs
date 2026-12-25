@@ -20,7 +20,9 @@ internal static class AndroidVpnServiceBridge
     private const string ExtraProbe = "probe";
     private static readonly object Sync = new();
     private static TaskCompletionSource<VpnStatus>? startCompletion;
-    private static TaskCompletionSource<VpnStatus>? stopCompletion;
+    internal const string ExtraStopRequest = "stop_request";
+    private const string ExtraXrayStopped = "xray_stopped";
+    private static AndroidStopRequest? pendingStop;
     private static StatusReceiver? receiver;
     private static readonly Dictionary<string, TaskCompletionSource<(int Pid, ProbeSocketDiagnostics Snapshot)>> socketRequests = [];
     public static event EventHandler<VpnStatus>? StatusReceived;
@@ -73,7 +75,19 @@ internal static class AndroidVpnServiceBridge
     }
 
     public static Task<VpnStatus> ExpectStart() { lock (Sync) return (startCompletion = NewCompletion()).Task; }
-    public static Task<VpnStatus> ExpectStop() { lock (Sync) return (stopCompletion = NewCompletion()).Task; }
+    internal static async Task<bool?> RequestStopAsync(Context context, CancellationToken token)
+    {
+        var request = new AndroidStopRequest();
+        lock (Sync) pendingStop = request;
+        try
+        {
+            using var intent = new Intent(context, typeof(DiTunnelVpnService)).SetAction(DiTunnelVpnService.ActionStop)
+                .PutExtra(ExtraStopRequest, request.Id);
+            context.StartService(intent);
+            return await request.Reply.WaitAsync(TimeSpan.FromSeconds(5), token);
+        }
+        finally { lock (Sync) if (pendingStop == request) pendingStop = null; }
+    }
     internal static async Task<ProbeSocketDiagnostics?> ReadSocketDiagnosticsAsync(Context context, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -108,13 +122,17 @@ internal static class AndroidVpnServiceBridge
             : ProbePolicy.WithAwgHandshake(ProbePolicy.ActiveTunnelDeferred("Android"), handshake));
     public static void PublishStartFailed(Context context, string message, ServerProbeResult? failure = null, Action? delivered = null)
         => Publish(context, ActionStartFailed, message, failure, delivered);
-    public static void PublishStopped(Context context, Action? delivered = null) => Publish(context, ActionStopped, "VPN отключён.", delivered: delivered);
+    public static void PublishStopped(Context context, Action delivered, string? request, bool? xrayStopped) =>
+        Publish(context, ActionStopped, "VPN отключён.", delivered: delivered, stopRequest: request, xrayStopped: xrayStopped);
     public static void PublishRecovering(Context context) => Publish(context, ActionRecovering, "Восстанавливаем VPN…");
 
     private static TaskCompletionSource<VpnStatus> NewCompletion() => new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static void Publish(Context context, string action, string message, ServerProbeResult? failure = null, Action? delivered = null)
+    private static void Publish(Context context, string action, string message, ServerProbeResult? failure = null,
+        Action? delivered = null, string? stopRequest = null, bool? xrayStopped = null)
     {
         using var intent = new Intent(action).SetPackage(context.PackageName).PutExtra(ExtraMessage, message);
+        if (stopRequest is not null) intent.PutExtra(ExtraStopRequest, stopRequest);
+        if (xrayStopped is { } stopped) intent.PutExtra(ExtraXrayStopped, stopped);
         if (failure is not null) intent.PutExtra(ExtraProbe, JsonSerializer.Serialize(failure, DiTunnelJsonContext.Default.ServerProbeResult));
         // A sender may exit only after all receivers processed the reply. A fixed
         // delay after SendBroadcast can lose the real startup error on a busy phone.
@@ -163,7 +181,10 @@ internal static class AndroidVpnServiceBridge
                 }
                 else if (action == ActionStopped)
                 {
-                    completion = stopCompletion; stopCompletion = null;
+                    if (intent.GetStringExtra(ExtraStopRequest) is { } id &&
+                        pendingStop?.Confirm(id, intent.HasExtra(ExtraXrayStopped)
+                            ? intent.GetBooleanExtra(ExtraXrayStopped, false) : null) != true) return;
+                    completion = null;
                     status = new(VpnConnectionState.Disconnected, message);
                 }
                 else

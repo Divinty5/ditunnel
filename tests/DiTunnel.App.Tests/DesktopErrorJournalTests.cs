@@ -9,6 +9,22 @@ public class ErrorJournalCollection { }
 [Collection("ErrorJournal")]
 public sealed class DesktopErrorJournalTests
 {
+    [Fact]
+    public void TrayFailureIsDistinguishableWithoutNativeExceptionText()
+    {
+        var directory = Directory.CreateTempSubdirectory("dt-tray-");
+        try
+        {
+            using var journal = new DesktopErrorJournal("Windows", directory.FullName);
+            Views.MainWindow.RecordTrayFailure(new InvalidOperationException("private profile text"));
+            var report = journal.Report();
+            Assert.Contains("Tray", report);
+            Assert.DoesNotContain("private profile text", report);
+            journal.Complete();
+        }
+        finally { directory.Delete(true); }
+    }
+
     [Theory]
     [InlineData("Windows")]
     [InlineData("Linux")]

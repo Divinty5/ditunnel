@@ -20,8 +20,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     private CancellationTokenSource? pendingConnection;
     private TaskCompletionSource? pendingCompletion;
     private readonly CancellationTokenSource lifetime = new();
-    private CancellationTokenSource? healthCancellation;
-    private CancellationTokenSource? networkChangeCancellation;
+    private readonly AndroidHealthMonitorTokens healthMonitor = new();
     private PhysicalNetworkCallback? networkCallback;
     private RuntimeNetworkCallback? runtimeNetworkCallback;
     private readonly AndroidNetworkRecoveryDiagnostics networkRecovery;
@@ -333,6 +332,9 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         catch (Exception error)
         {
             StopHealthMonitor();
+            // The outer cancellation handler owns STOP for a cancelled start.
+            // A second STOP would start another :vpn process just to tear it down.
+            cancellationToken.ThrowIfCancellationRequested();
             try { await StopCoreAsync(CancellationToken.None); } catch { }
             cancellationToken.ThrowIfCancellationRequested();
             var failure = error is AndroidVpnStartupException startup ? startup.Result
@@ -379,12 +381,10 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         // RunningAppProcesses is deliberately incomplete on current Android versions and
         // some vendor firmwares. It must never be used as a condition for sending STOP:
         // otherwise the UI becomes disconnected while VpnService keeps its TUN descriptor.
-        var completion = AndroidVpnServiceBridge.ExpectStop();
-        context.StartService(new Intent(context, typeof(DiTunnelVpnService)).SetAction(DiTunnelVpnService.ActionStop));
         try
         {
-            _ = await completion.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
-            if (observe) networkRecovery.Acknowledge(true);
+            var xrayStopped = await AndroidVpnServiceBridge.RequestStopAsync(context, cancellationToken);
+            if (observe) networkRecovery.Acknowledge(true, xrayStopped);
         }
         catch (TimeoutException)
         {
@@ -411,9 +411,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
 
     private void StartHealthMonitor()
     {
-        StopHealthMonitor();
-        healthCancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        _ = WatchVpnProcessAsync(healthCancellation.Token);
+        _ = WatchVpnProcessAsync(healthMonitor.Start(lifetime.Token));
         ScheduleNetworkEvaluation();
     }
 
@@ -486,15 +484,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         });
     }
 
-    private void StopHealthMonitor()
-    {
-        networkChangeCancellation?.Cancel();
-        networkChangeCancellation?.Dispose();
-        networkChangeCancellation = null;
-        healthCancellation?.Cancel();
-        healthCancellation?.Dispose();
-        healthCancellation = null;
-    }
+    private void StopHealthMonitor() => healthMonitor.Stop();
 
     private void UnregisterNetworkMonitor()
     {
@@ -520,12 +510,8 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
             networkChanged = NewNetworkSignal();
             previous.TrySetResult();
         }
-        var healthToken = healthCancellation?.Token;
-        if (healthToken is null || healthToken.Value.IsCancellationRequested) return;
-        networkChangeCancellation?.Cancel();
-        networkChangeCancellation?.Dispose();
-        networkChangeCancellation = CancellationTokenSource.CreateLinkedTokenSource(healthToken.Value);
-        _ = EvaluateNetworkAfterChangeAsync(networkChangeCancellation.Token);
+        if (healthMonitor.ScheduleEvaluation() is { } token)
+            _ = EvaluateNetworkAfterChangeAsync(token);
     }
 
     private async Task EvaluateNetworkAfterChangeAsync(CancellationToken cancellationToken)

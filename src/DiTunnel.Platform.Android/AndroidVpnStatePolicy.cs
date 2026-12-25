@@ -2,6 +2,15 @@ using DiTunnel.Core.Connection;
 
 namespace DiTunnel.Platform.Android;
 
+// A late STOPPED from a previous service must not acknowledge the current STOP.
+internal sealed class AndroidStopRequest
+{
+    private readonly TaskCompletionSource<bool?> reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal string Id { get; } = Guid.NewGuid().ToString("N");
+    internal Task<bool?> Reply => reply.Task;
+    internal bool Confirm(string id, bool? xrayStopped) => id == Id && reply.TrySetResult(xrayStopped);
+}
+
 internal static class AndroidVpnStatePolicy
 {
     internal static VpnConnectionState Observed(bool active, bool recovering, bool processAlive, bool systemVpnActive) =>

@@ -5,6 +5,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using DiTunnel.App.ViewModels;
+using DiTunnel.Core.Connection;
 
 namespace DiTunnel.App.Views;
 
@@ -95,7 +96,12 @@ public partial class MainWindow : Window
             if (action == "exit") await ExitAsync();
             else closing = false;
         };
-        Closed += (_, _) => { connectionIcon?.Dispose(); trayTimer.Stop(); tray?.Dispose(); L.Changed -= LanguageChanged; };
+        Closed += (_, _) =>
+        {
+            L.Changed -= LanguageChanged;
+            try { DisposeTray(); }
+            finally { connectionIcon?.Dispose(); }
+        };
         L.Changed += LanguageChanged;
     }
     // Windows deliberately has no fullscreen caption button. Legacy persisted
@@ -143,12 +149,33 @@ public partial class MainWindow : Window
                 if (DataContext is MainViewModel vm && vm.CanConnect) vm.ConnectCommand.Execute(null);
             };
             exitItem = new NativeMenuItem(); exitItem.Click += async (_, _) => { if (!closing) { closing = true; await ExitAsync(); } };
-            tray = new TrayIcon { Icon = Icon, IsVisible = true, Menu = new NativeMenu { Items = { trayStatus, new NativeMenuItemSeparator(), showItem, connectItem, exitItem } } };
+            // Keep the handle even if a native property setter fails during setup.
+            tray = new TrayIcon();
+            tray.Icon = Icon;
+            tray.Menu = new NativeMenu { Items = { trayStatus, new NativeMenuItemSeparator(), showItem, connectItem, exitItem } };
             tray.Clicked += (_, _) => Restore();
-            trayTimer.Tick += (_, _) => UpdateTray(); trayTimer.Start(); UpdateTray();
+            UpdateTray();
+            tray.IsVisible = true;
+            trayTimer.Tick += (_, _) => UpdateTray();
+            trayTimer.Start();
         }
-        catch { tray?.Dispose(); tray = null; }
+        catch (Exception error)
+        {
+            RecordTrayFailure(error);
+            DisposeTray();
+        }
     }
+
+    private void DisposeTray()
+    {
+        trayTimer.Stop();
+        var icon = tray;
+        tray = null;
+        try { icon?.Dispose(); }
+        catch (Exception error) { RecordTrayFailure(error); }
+    }
+
+    internal static void RecordTrayFailure(Exception error) => AppDiagnosticEvents.Failure("Tray", error);
     public void Restore()
     {
         Show(); if (WindowState == WindowState.Minimized) WindowState = lastWindowState;

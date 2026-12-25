@@ -35,9 +35,13 @@ internal sealed class AndroidNetworkRecoveryDiagnostics : IDisposable
         }
     }
 
-    internal void Acknowledge(bool acknowledged)
+    internal void Acknowledge(bool acknowledged, bool? xrayStopped = null)
     {
-        lock (gate) if (active is { } observation) observation.StopAcknowledged = acknowledged;
+        lock (gate) if (active is { } observation)
+        {
+            observation.StopAcknowledged = acknowledged;
+            observation.XrayStopped = xrayStopped;
+        }
     }
 
     internal void StopFinished(bool completed)
@@ -145,9 +149,10 @@ internal sealed class AndroidNetworkRecoveryDiagnostics : IDisposable
         public readonly long? PhysicalHandle = physicalHandle;
         public NetworkRecoveryState State = new(sawVpn);
         public bool? StopAcknowledged;
+        public bool? XrayStopped;
         public long? StopMilliseconds;
         public NetworkRecoveryDiagnostics Snapshot(bool finished, bool interrupted) => new(StartedAt, StopMilliseconds,
             StopAcknowledged, State.VpnRemoved, State.Transport, State.NetworkChanged, State.Validated, State.FirstValidatedMilliseconds,
-            Watch.ElapsedMilliseconds, finished, interrupted);
+            Watch.ElapsedMilliseconds, finished, interrupted, XrayStopped);
     }
 }

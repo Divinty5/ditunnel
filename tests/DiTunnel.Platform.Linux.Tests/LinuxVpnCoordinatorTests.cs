@@ -51,6 +51,45 @@ public sealed class LinuxVpnCoordinatorTests
     }
 
     [Fact]
+    public async Task Owner_loss_cancels_pending_switch_authorization_before_prepare()
+    {
+        var old = new Session { Protected = true };
+        await using var host = new LinuxVpnCoordinator(() => old);
+        var id = Guid.NewGuid();
+        await host.ConnectAsync(":1.1", id, Profile, Allow);
+        var change = host.SwitchAsync(":1.1", id, Profile, async token =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return true;
+        }, LinuxVpnPolicy.Default);
+        await host.SenderDisconnectedAsync(":1.1");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => change.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.False(old.Prepared);
+        Assert.True(host.IsIdle);
+        Assert.True(host.ProtectionActive);
+    }
+
+    [Fact]
+    public async Task Owner_loss_during_switch_cleanup_prevents_replacement_and_keeps_protection()
+    {
+        var old = new Session { Protected = true, HoldCleanup = true };
+        var created = 0;
+        await using var host = new LinuxVpnCoordinator(() => ++created == 1 ? old : new Session());
+        var id = Guid.NewGuid();
+        await host.ConnectAsync(":1.1", id, Profile, Allow);
+        var change = host.SwitchAsync(":1.1", id, Profile, Allow, LinuxVpnPolicy.Default);
+        await old.Cleaning.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var lost = host.SenderDisconnectedAsync(":1.1");
+        old.AllowCleanup.SetResult();
+        await lost.WaitAsync(TimeSpan.FromSeconds(2));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => change.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.True(host.IsIdle);
+        Assert.Equal(1, created);
+        Assert.True(host.ProtectionActive);
+        Assert.Equal(0, old.Releases);
+    }
+
+    [Fact]
     public async Task Retained_firewall_survives_denied_retry_and_allows_authorized_reconnect()
     {
         await using var host = new LinuxVpnCoordinator(() => new Session { Protected = true });
