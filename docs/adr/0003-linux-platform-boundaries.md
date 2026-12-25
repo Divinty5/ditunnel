@@ -7,11 +7,27 @@
 - Связанный документ: [план Linux и испытаний](../linux-development-plan.md)
 - Первый выполненный этап: [общий UI, Linux entry и защищённое хранилище](../linux-first-stage.md). Привилегированная служба и VPN остаются проектируемыми компонентами.
 
+**Содержание**
+
+- [Решение](#nav-решение)
+- [Основания в текущем коде](#nav-основания-в-текущем-коде)
+- [Проекты и зависимости](#nav-проекты-и-зависимости)
+- [Контракты и настройка общего UI](#nav-контракты-и-настройка-общего-ui)
+- [Компоненты Linux platform](#nav-компоненты-linux-platform)
+- [Привилегированная служба и IPC](#nav-привилегированная-служба-и-ipc)
+- [Общее ядро Xray/AWG и Linux параметры](#nav-общее-ядро-xrayawg-и-linux-параметры)
+- [Сеть, хранилище и desktop](#nav-сеть-хранилище-и-desktop)
+- [Порядок реализации и критерии](#nav-порядок-реализации-и-критерии)
+
+<a id="nav-решение"></a>
+
 ## Решение
 
 Linux подключается к существующему приложению как третья платформа. Сохраняем общий Avalonia UI, ViewModels, модели профилей, импорт, подписки и правила Xray. Создаём Linux точку входа, платформенные adapters и привилегированный сетевой host. Общий код также требует небольшого рефакторинга: в нём остаются предположения о Windows/Android.
 
 Ниже описана целевая архитектура. Анализ предшествовал реализации; актуальное состояние первой оболочки и результаты запусков приведены в связанном документе первого этапа. Наличие Linux UI не подтверждает работу системного VPN.
+
+<a id="nav-основания-в-текущем-коде"></a>
 
 ## Основания в текущем коде
 
@@ -26,6 +42,8 @@ Linux подключается к существующему приложени�
 | AWG | Общие Go bridge/netstack/SOCKS, отдельные Windows/Android binding/lifecycle | Общий bridge с Linux glue; новый protocol stack не нужен |
 
 Точки проверки: [App](../../src/DiTunnel.App/App.axaml.cs), [MainViewModel](../../src/DiTunnel.App/ViewModels/MainViewModel.cs), [Windows entry](../../src/DiTunnel.Desktop/Program.cs), [Android entry](../../src/DiTunnel.Android/AndroidApp.cs), [Windows client](../../src/DiTunnel.Platform.Windows/WindowsNetworkClient.cs), [host protocol](../../src/DiTunnel.Platform.Windows/Network/NetworkProtocol.cs), [Xray converter](../../src/DiTunnel.Infrastructure.Xray/XrayProfileConverter.cs).
+
+<a id="nav-проекты-и-зависимости"></a>
 
 ## Проекты и зависимости
 
@@ -47,6 +65,8 @@ DiTunnel.NetworkHost.Linux ──> Platform.Linux + Infrastructure.Xray
 - **DiTunnel.NetworkHost.Linux**, `net10.0`: консольная точка входа systemd service, D-Bus API, polkit authorization и сборка сетевых компонентов.
 
 Windows target/installer сначала остаются в текущих проектах. Не копируем App в Linux и не превращаем Windows Desktop в набор условных platform references. Отдельный Desktop.Common пока не нужен: общая desktop оболочка уже находится в App. Общий host coordinator извлекается после Linux proof, когда понятны реальные совпадения; WindowsTunnelHost целиком не переносится.
+
+<a id="nav-контракты-и-настройка-общего-ui"></a>
 
 ## Контракты и настройка общего UI
 
@@ -80,6 +100,8 @@ Supported — возможность, Ready — наличие runtime/служ�
 
 Условные настройки мобильной компоновки допустимы в общем UI. DPAPI/WFP вызовы, правила файлов ОС и сетевые операции относятся к adapters.
 
+<a id="nav-компоненты-linux-platform"></a>
+
 ## Компоненты Linux platform
 
 | Новый компонент | Ответственность | Общая основа |
@@ -100,6 +122,8 @@ Supported — возможность, Ready — наличие runtime/служ�
 GeoIpDatabase уже общий. Country resolvers Windows/Android похожи: общую aggregation/cache логику можно извлечь с adapters загрузки базы и DNS; не добавлять третью копию без необходимости. DNS lookup обязан учитывать действующую защиту.
 
 Для первого Linux варианта InstalledApplication.Id остаётся routing value — реальным абсолютным executable path. Desktop entry ID/название — отдельные metadata provider. Exec wrapper или Flatpak/Snap не обязательно совпадает с сетевым процессом: показывать ограничение/ручной выбор, не выдавать непроверенный matcher за рабочий.
+
+<a id="nav-привилегированная-служба-и-ipc"></a>
 
 ## Привилегированная служба и IPC
 
@@ -122,6 +146,8 @@ UI не запускается через sudo. Пакет устанавлив�
 - Crash host: собственные filters/journal обеспечивают recovery service restart; UI не сообщает неподтверждённый cleanup.
 - Reboot/pre-login Always-on: последующий этап с отдельными boot ordering и secret storage решениями.
 
+<a id="nav-общее-ядро-xrayawg-и-linux-параметры"></a>
+
 ## Общее ядро Xray/AWG и Linux параметры
 
 ```text
@@ -143,6 +169,8 @@ Pinned Xray v26.3.27 уже содержит Linux TUN и process lookup чер�
 - Go bridge: отсутствуют bind_linux.go/owner_linux.go; udpBind.SetMark возвращает nil без установки метки; main слушает только os.Interrupt, нужен SIGTERM systemd. Добавить реальное binding/mark, надёжное owner tracking и Linux signals.
 - Сохраняем userspace AWG/netstack/SOCKS; второй системный AWG adapter, собственный протокол и обязательный DKMS module для начала не требуются.
 
+<a id="nav-сеть-хранилище-и-desktop"></a>
+
 ## Сеть, хранилище и desktop
 
 Host владеет только своими TUN, route table/rules, resolved link settings и nft table; leases/journal и cleanup идемпотентны. Нет глобального reset/flush ruleset или перезаписи resolv.conf. DHCP изменения не откатываются старым общим snapshot.
@@ -152,6 +180,8 @@ DNS — systemd-resolved D-Bus per-link API; корпоративные domains/
 Linux profiles: AES-GCM файл 0600 и ключ Secret Service; Locked/unlock при закрытом keyring, без plaintext fallback. Host получает secrets через авторизованный IPC, временные configs защищены и исключены из diagnostics. Источник: [libsecret](https://gnome.pages.gitlab.gnome.org/libsecret/).
 
 Linux config/data — XDG dirs; root runtime — `/run/ditunnel`, recovery journal — root-owned state dir. Автозапуск GUI после входа и автоподключение независимы; VPN до login отдельно. Общий MainWindow используется через X11/XWayland в первом варианте, native Wayland проверяется отдельно. Источник backend: [Avalonia platforms](https://docs.avaloniaui.net/docs/supported-platforms).
+
+<a id="nav-порядок-реализации-и-критерии"></a>
 
 ## Порядок реализации и критерии
 
