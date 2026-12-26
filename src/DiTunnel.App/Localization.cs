@@ -13,6 +13,8 @@ public static class L
     public static IReadOnlyList<Language> Languages { get; } =
         [new("ru", "Русский"), new("en", "English"), new("es", "Español"), new("zh-Hans", "简体中文")];
     private static readonly Dictionary<string, Dictionary<string, string>> Translations = Load();
+    private static readonly Dictionary<string, KeyValuePair<string, string>[]> OrderedTranslations = Translations.ToDictionary(
+        entry => entry.Key, entry => entry.Value.OrderByDescending(pair => pair.Key.Length).ToArray());
     private static Dictionary<string, Dictionary<string, string>> Load()
     {
         using var stream = typeof(L).Assembly.GetManifestResourceStream("DiTunnel.App.Translations.json")!;
@@ -43,7 +45,7 @@ public static class L
     {
         if (!Translations.TryGetValue(language, out var catalog)) return text;
         if (catalog.TryGetValue(text, out var translated)) return translated;
-        foreach (var entry in catalog.OrderByDescending(p => p.Key.Length))
+        foreach (var entry in OrderedTranslations[language])
             text = text.Replace(entry.Key, entry.Value, StringComparison.Ordinal);
         return text;
     }

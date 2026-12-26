@@ -73,8 +73,14 @@ public sealed partial class MainViewModel
         Dispatcher.UIThread.Post(() => ApplyEngineStatus(status, running));
     }
 
+    private bool? lastEngineProtection;
     internal void ApplyEngineStatus(VpnStatus status, ImportedProfile? running)
     {
+        if (Volatile.Read(ref shuttingDown) != 0) return;
+        var protection = engine?.IsNetworkProtectionActive;
+        var sameRunning = running is null ? activeProfile is null : activeProfile is { } current && SameProfile(current.Profile, running);
+        if (lastEngineStatus == status && sameRunning && ConnectionState == status.State && lastEngineProtection == protection) return;
+        lastEngineProtection = protection;
         if (!OperatingSystem.IsAndroid() && status.State != ConnectionState)
         {
             AppDiagnosticEvents.Record(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.VpnStateChanged, status.State.ToString()));

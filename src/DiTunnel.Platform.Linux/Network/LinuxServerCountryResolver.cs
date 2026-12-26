@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using DiTunnel.Core.Connection;
 using DiTunnel.Core.Profiles;
@@ -9,7 +8,7 @@ namespace DiTunnel.Platform.Linux.Network;
 public sealed class LinuxServerCountryResolver(string databasePath) : IServerCountryResolver
 {
     private readonly Lazy<Task<GeoIpDatabase>> database = new(() => Task.Run(() => GeoIpDatabase.Load(File.ReadAllBytes(databasePath))));
-    private readonly ConcurrentDictionary<string, Task<string?>> cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ServerCountryLookupCache cache = new();
 
     public async Task<string?> ResolveAsync(ImportedProfile profile, CancellationToken cancellationToken = default)
     {
@@ -17,10 +16,7 @@ public sealed class LinuxServerCountryResolver(string databasePath) : IServerCou
         {
             var host = AmneziaWgProfileConverter.IsAmneziaWg(profile)
                 ? AmneziaWgProfileConverter.Convert(profile).ServerHost : XrayProfileConverter.Convert(profile).ServerHost;
-            var task = cache.GetOrAdd(host, LookupAsync);
-            var code = await task.WaitAsync(cancellationToken).ConfigureAwait(false);
-            if (code is null) cache.TryRemove(new KeyValuePair<string, Task<string?>>(host, task));
-            return code;
+            return await cache.ResolveAsync(host, LookupAsync, cancellationToken).ConfigureAwait(false);
         }
         catch { return null; }
     }

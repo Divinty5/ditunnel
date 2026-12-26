@@ -29,6 +29,8 @@
 
 ## Архитектура и системные проверки
 
+- [Аудит производительности и ресурсов 0.7.7](audit-performance-0.7.7.md).
+
 - ADR: [Xray](adr/0001-xray-runtime.md), [Windows kill switch](adr/0002-windows-kill-switch.md), [Linux](adr/0003-linux-platform-boundaries.md).
 - Linux: [защита](linux-protection-stage.md), [системный VPN](linux-vpn-stage.md), [runtime](linux-runtime-stage.md), [VM](linux-vm-testing.md), [первый этап](linux-first-stage.md).
 - Интерфейс: [значок Windows](windows-taskbar-icon-investigation.md), [проверки UI](ui-updates-validation.md), [Windows 0.7.6-ui.1](windows-0.7.6-ui.1-local.md), [0.7.6-ui.2](windows-0.7.6-ui.2-local.md).

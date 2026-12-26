@@ -16,7 +16,17 @@ public sealed class LinuxNetworkClient : IServerBatchProbe, IActiveTunnelProbe, 
     public bool RequiresAdministrator => false;
     public bool ManagesTunnelHealth => true;
     public event EventHandler<VpnStatus>? StatusChanged;
-    private void Publish(VpnStatus status) { Status = status; if (status.State is VpnConnectionState.Disconnected or VpnConnectionState.Error) ActiveProfile = null; StatusChanged?.Invoke(this, status); }
+    private ImportedProfile? lastPublishedProfile;
+    private bool lastPublishedProtection;
+    private void Publish(VpnStatus status)
+    {
+        if (status.State is VpnConnectionState.Disconnected or VpnConnectionState.Error) ActiveProfile = null;
+        if (Status == status && lastPublishedProfile == ActiveProfile && lastPublishedProtection == IsNetworkProtectionActive) return;
+        Status = status;
+        lastPublishedProfile = ActiveProfile;
+        lastPublishedProtection = IsNetworkProtectionActive;
+        StatusChanged?.Invoke(this, status);
+    }
     private readonly DBusConnection connection;
     private readonly string destination;
     private readonly Func<LinuxVpnPolicy> policy;

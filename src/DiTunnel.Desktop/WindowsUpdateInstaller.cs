@@ -44,13 +44,18 @@ internal sealed class WindowsUpdateInstaller : IUpdateInstaller
                 {
                     var buffer = new byte[81920];
                     long received = 0;
+                    int lastProgress = -1;
                     int read;
                     while ((read = await input.ReadAsync(buffer, token)) > 0)
                     {
                         received += read;
                         if (received > MaximumBytes) throw new UpdateInstallException("Недопустимый размер установщика Windows.");
                         await output.WriteAsync(buffer.AsMemory(0, read), token);
-                        if (length > 0) progress?.Report((int)Math.Min(99, received * 100 / length.Value));
+                        if (length > 0)
+                        {
+                            var percent = (int)Math.Min(99, received * 100 / length.Value);
+                            if (percent != lastProgress) { lastProgress = percent; progress?.Report(percent); }
+                        }
                     }
                 }
                 if (!await HasExpectedHashAsync(temporaryPath, expectedHash, token))

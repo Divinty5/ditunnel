@@ -3,7 +3,6 @@ using Android.Util;
 using DiTunnel.Core.Connection;
 using DiTunnel.Core.Profiles;
 using DiTunnel.Infrastructure.Xray;
-using System.Collections.Concurrent;
 using System.Net;
 
 namespace DiTunnel.Platform.Android;
@@ -12,7 +11,7 @@ public sealed class AndroidServerCountryResolver : IServerCountryResolver
 {
     private readonly Context context;
     private readonly Lazy<Task<GeoIpDatabase>> database;
-    private readonly ConcurrentDictionary<string, Task<string?>> cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ServerCountryLookupCache cache = new();
 
     public AndroidServerCountryResolver(Context context)
     {
@@ -26,7 +25,7 @@ public sealed class AndroidServerCountryResolver : IServerCountryResolver
         {
             var host = AmneziaWgProfileConverter.IsAmneziaWg(profile)
                 ? AmneziaWgProfileConverter.Convert(profile).ServerHost : XrayProfileConverter.Convert(profile).ServerHost;
-            return await cache.GetOrAdd(host, LookupAsync).WaitAsync(cancellationToken);
+            return await cache.ResolveAsync(host, LookupAsync, cancellationToken);
         }
         catch (Exception error)
         {
@@ -41,7 +40,7 @@ public sealed class AndroidServerCountryResolver : IServerCountryResolver
             ?? throw new InvalidOperationException("GeoIP-база Android недоступна.");
         using var memory = new MemoryStream();
         source.CopyTo(memory);
-        return GeoIpDatabase.Load(memory.ToArray());
+        return GeoIpDatabase.Load(memory.GetBuffer().AsSpan(0, checked((int)memory.Length)));
     }
 
     private async Task<string?> LookupAsync(string host)

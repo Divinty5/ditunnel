@@ -367,6 +367,37 @@ public sealed class TunnelHostTests
         await DrainAsync(host);
     }
 
+    [Fact]
+    public async Task RotatingDirectDomainSnapshotRevokesBeforeRouteRemovalAndGrantsAfterInstall()
+    {
+        await using var fixture = new Fixture(protection: true, mode: SplitTunnelMode.BypassSelected,
+            domains: ["203.0.113.20", "example.org"]);
+        var rotating = IPAddress.Parse("203.0.113.21");
+        fixture.Network.Resolve = _ => [Volatile.Read(ref rotating)];
+        var initial = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var updated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = new List<(string[] Permitted, string[] Routes)>();
+        using var host = fixture.Start((snapshot, _) =>
+        {
+            var permitted = snapshot.Select(a => a.ToString()).Order().ToArray();
+            var routes = fixture.Network.Table.Select(r => r.Prefix).ToArray();
+            calls.Add((permitted, routes));
+            if (permitted.Contains("203.0.113.21")) initial.TrySetResult();
+            if (permitted.Contains("203.0.113.22")) updated.TrySetResult();
+            return Task.CompletedTask;
+        });
+        await ReadUntilAsync(host, "TUNNEL_INTERFACE_42");
+        await WindowsVpnEngine.PublishKillSwitchReadyAsync(fixture.Options.ProtectionReady!);
+        await initial.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        Volatile.Write(ref rotating, IPAddress.Parse("203.0.113.22"));
+        await updated.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        host.RequestStop();
+        await DrainAsync(host);
+        Assert.Contains(calls, call => call.Permitted.SequenceEqual(new[] { "203.0.113.20" }) && call.Routes.Contains("203.0.113.21/32"));
+        Assert.Contains(calls, call => call.Permitted.SequenceEqual(new[] { "203.0.113.20", "203.0.113.22" }) &&
+            call.Routes.Contains("203.0.113.22/32") && !call.Routes.Contains("203.0.113.21/32"));
+    }
+
     private static async Task<List<string>> DrainAsync(WindowsTunnelHost host)
     {
         var events = new List<string>();
@@ -393,12 +424,12 @@ public sealed class TunnelHostTests
                 selectedAddresses ? [IPAddress.Parse("203.0.113.20")] : [], domains ?? [], protection ? Path.Combine(Directory, "kill-switch.ready") : null,
                 amnezia ? "synthetic-awg" : null, ["10.20.30.1"], SupportsIpv6: ipv6, SplitProcesses: applications ? ["synthetic.exe"] : []);
         }
-        internal WindowsTunnelHost Start() => host = new(Options, Network, (path, _) =>
+        internal WindowsTunnelHost Start(Func<IPAddress[], CancellationToken, Task>? synchronize = null) => host = new(Options, Network, (path, _) =>
         {
             Interlocked.Increment(ref CoreStarts);
             if (path == "synthetic-awg") File.WriteAllText(Path.Combine(Directory, "amneziawg.ready"), "24567");
             return Core;
-        });
+        }, synchronize);
         public async ValueTask DisposeAsync()
         {
             if (host is { HasExited: false }) { host.RequestStop(); await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); host.Dispose(); }
@@ -434,6 +465,7 @@ public sealed class TunnelHostTests
         internal List<string> Addresses { get; } = [];
         internal List<string> ResolvedNames { get; } = [];
         internal string[] CachedDomains = [];
+        internal Func<string, IPAddress[]> Resolve = _ => [IPAddress.Parse("203.0.113.20")];
         public void PrecheckDns()
         {
             if (PrecheckException is not null) throw PrecheckException;
@@ -473,7 +505,7 @@ public sealed class TunnelHostTests
         public Task<IPAddress[]> ResolveAsync(string name, CancellationToken token)
         {
             ResolvedNames.Add(name);
-            return Task.FromResult(new[] { IPAddress.Parse("203.0.113.20") });
+            return Task.FromResult(Resolve(name));
         }
         public Task ProbeAsync(uint tunnelIndex, bool ipv6, CancellationToken token) => ProbeException is null ? Task.CompletedTask : Task.FromException(ProbeException);
         private sealed class FakeLease(FakeNetwork network, NetworkRoute? owned) : IAsyncDisposable

@@ -39,6 +39,10 @@ public sealed partial class MainViewModel : ViewModelBase
     private CancellationTokenSource? connectionCancellation;
     private CancellationTokenSource? probeCancellation;
     private readonly CancellationTokenSource lifetimeCancellation = new();
+    private readonly TaskCompletionSource shutdownCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int shuttingDown;
+    private CancellationTokenSource? countryLookupCancellation;
+    private int countryLookupGeneration;
     private readonly DispatcherTimer mapLightsTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private readonly Random mapLightsRandom = new();
     private bool mapViewVisible;
@@ -236,7 +240,7 @@ public sealed partial class MainViewModel : ViewModelBase
             ?? catalog.FindVisible(displayed.Profile)?.CountryCode : null;
     public Avalonia.Media.Imaging.Bitmap? SelectedFlag => CountryFlags.Get(DisplayCountryCode);
     public bool HasSelectedFlag => SelectedFlag is not null;
-    public bool CanImport => storageAvailable && !IsBusy && !IsProbing && ConnectionState != VpnConnectionState.Disconnecting;
+    public bool CanImport => !lifetimeCancellation.IsCancellationRequested && storageAvailable && !IsBusy && !IsProbing && ConnectionState != VpnConnectionState.Disconnecting;
     public bool CanRefreshSubscriptions => storageAvailable && !refreshingSubscriptions && !IsBusy && !IsProbing;
     public bool CanRefreshSelectedSubscription => CanRefreshSubscriptions && SelectedSubscriptionUrl is not null;
     public bool CanManageProfiles => storageAvailable && !IsBusy && !IsConnecting && !IsProbing;
@@ -248,7 +252,7 @@ public sealed partial class MainViewModel : ViewModelBase
     public bool CanProbe => CanProbeAll && SelectedProfile is not null;
     public bool CanProbeAll => !IsBusy && !HasPendingOperation && ConnectionState != VpnConnectionState.Disconnecting
         && profileProbeCoordinator.IsAvailable && Profiles.Count != 0;
-    public int UnavailableProfileCount => Profiles.Count(server => server.IsUnavailable);
+    public int UnavailableProfileCount => catalog.UnavailableCount;
     public bool CanRemoveUnavailable => !IsBusy && !IsConnecting && UnavailableProfileCount > 0;
     public string? SelectedSubscriptionUrl => SelectedGroup?.SourceUrl;
     public bool IsSelectedSubscriptionEmpty => SelectedSubscriptionUrl is not null && Profiles.Count == 0;
@@ -281,6 +285,7 @@ public sealed partial class MainViewModel : ViewModelBase
         try
         {
             catalog.Load();
+            PruneSelectionSettings();
             RebuildGroups();
             ConnectionState = engine?.Status.State ?? VpnConnectionState.Disconnected;
             if (ConnectionState == VpnConnectionState.Connected)
@@ -423,18 +428,33 @@ public sealed partial class MainViewModel : ViewModelBase
         catch { Notice = "Окно закрывается; независимый сетевой модуль продолжит восстановление сети."; }
     }
 
-    public async Task ShutdownAsync()
+    public Task ShutdownAsync()
     {
-        subscriptionTimer.Stop();
-        mapLightsTimer.Stop();
-        lifetimeCancellation.Cancel();
-        connectionCancellation?.Cancel();
-        probeCancellation?.Cancel();
-        lowestMonitor.Stop();
-        tunnelMonitor.Stop();
-        if (engine is null) return;
-        await engine.DisconnectAsync();
-        engine.StatusChanged -= EngineStatusChanged;
-        await engine.DisposeAsync();
+        if (Interlocked.Exchange(ref shuttingDown, 1) == 0) _ = ShutdownCoreAsync();
+        return shutdownCompletion.Task;
+    }
+
+    private async Task ShutdownCoreAsync()
+    {
+        try
+        {
+            subscriptionTimer.Stop();
+            mapLightsTimer.Stop();
+            // Unsubscribe before disconnecting: no queued events may revive a closed model.
+            if (engine is not null) engine.StatusChanged -= EngineStatusChanged;
+            try
+            {
+                lifetimeCancellation.Cancel();
+                connectionCancellation?.Cancel();
+                probeCancellation?.Cancel();
+                lowestMonitor.Stop();
+                tunnelMonitor.Stop();
+                countryLookupCancellation?.Cancel();
+                if (engine is not null) await engine.DisconnectAsync();
+            }
+            finally { if (engine is not null) await engine.DisposeAsync(); }
+            shutdownCompletion.TrySetResult();
+        }
+        catch (Exception error) { shutdownCompletion.TrySetException(error); }
     }
 }

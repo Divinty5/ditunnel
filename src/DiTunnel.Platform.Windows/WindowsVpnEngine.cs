@@ -149,8 +149,10 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             transitionAddress = address;
             transitionRoutes = new SplitRoutePlan(splitTunnelPolicy());
             var policy = transitionRoutes.Policy;
-            var (_, directAddresses) = await transitionRoutes.ResolveAsync(timeout.Token);
-            var protection = KillSwitchConfiguration.Create([address], configuration.ServerPort, configuration.ServerTransport, connectionPolicy().Normalize().AllowLocalNetwork, directAddresses);
+            await transitionRoutes.ResolveAsync(timeout.Token);
+            // No direct exceptions during the transition: the new host grants
+            // them only after installing current routes on its own interface.
+            var protection = KillSwitchConfiguration.Create([address], configuration.ServerPort, configuration.ServerTransport, connectionPolicy().Normalize().AllowLocalNetwork);
             if (policy.Mode != SplitTunnelMode.ProxyAll && policy.Processes.Count > 0)
                 protection = protection with { DirectProxyApplicationPath = WindowsRuntime.Find() };
             var preservePath = Path.Combine(sessionDirectory!, "preserve-kill-switch");
@@ -228,7 +230,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             var address = knownServerAddress ?? (await Dns.GetHostAddressesAsync(configuration.ServerHost, timeout.Token)).FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork)
                 ?? throw new NotSupportedException("Для сервера пока требуется IPv4-адрес.");
             reconnectTarget = new(profile, address);
-            var (splitAddresses, directAddresses) = await routes.ResolveAsync(timeout.Token);
+            var (splitAddresses, _) = await routes.ResolveAsync(timeout.Token);
             sessionDirectory = WindowsRuntime.CreateSession();
             var configPath = Path.Combine(sessionDirectory, "config.json");
             var killSwitchReadyPath = Path.Combine(sessionDirectory, "kill-switch.ready");
@@ -254,15 +256,19 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             var splitDomains = policy.Domains.Where(domain => !string.IsNullOrWhiteSpace(domain)).Select(SplitTunnelPolicy.NormalizeDomain).Where(domain => domain.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             stopping = false;
             cleanupFailed = false;
+            var protectionGeneration = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Func<IPAddress[], CancellationToken, Task>? synchronizeDirect = connection.KillSwitchEnabled && policy.Mode == SplitTunnelMode.BypassSelected
+                ? async (snapshot, token) => await killSwitch.ReplaceDirectAddressesAsync(snapshot, await protectionGeneration.Task.WaitAsync(token), token)
+                : null;
             host = new WindowsTunnelHost(new(runtime, configPath, address, tunnelName, policy.Mode, splitAddresses,
                 splitDomains, connection.KillSwitchEnabled ? killSwitchReadyPath : null,
                 awg is null ? null : WindowsAmneziaWgRuntime.Find(), dnsServers,
-                configuration.SupportsIpv4, configuration.SupportsIpv6, policy.Processes));
+                configuration.SupportsIpv4, configuration.SupportsIpv6, policy.Processes), replaceDirectAddresses: synchronizeDirect);
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var protection = connection.KillSwitchEnabled ? KillSwitchConfiguration.Create([address], configuration.ServerPort, configuration.ServerTransport, connection.AllowLocalNetwork, directAddresses) : null;
+            var protection = connection.KillSwitchEnabled ? KillSwitchConfiguration.Create([address], configuration.ServerPort, configuration.ServerTransport, connection.AllowLocalNetwork) : null;
             if (protection is not null && policy.Mode != SplitTunnelMode.ProxyAll && policy.Processes.Count > 0)
                 protection = protection with { DirectProxyApplicationPath = runtime };
-            monitor = MonitorAsync(host, ready, protection, killSwitchReadyPath, policy.Mode == SplitTunnelMode.BypassSelected);
+            monitor = MonitorAsync(host, ready, protection, killSwitchReadyPath, protectionGeneration);
             await ready.Task.WaitAsync(timeout.Token);
             var handshake = await host.WaitHandshakeAsync(timeout.Token);
             var verified = DesktopAwgDiagnostics.Attach(await host.ProbeActiveAsync(timeout.Token), null, handshake);
@@ -369,7 +375,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         }
     }
 
-    private async Task MonitorAsync(WindowsTunnelHost process, TaskCompletionSource ready, KillSwitchConfiguration? protection, string killSwitchReadyPath, bool permitDynamicDirectAddresses)
+    private async Task MonitorAsync(WindowsTunnelHost process, TaskCompletionSource ready, KillSwitchConfiguration? protection, string killSwitchReadyPath, TaskCompletionSource<long> protectionGeneration)
     {
         var connectionWatch = System.Diagnostics.Stopwatch.StartNew();
         string? line;
@@ -401,6 +407,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                 try
                 {
                     await killSwitch.ActivateAsync(protection, interfaceIndex);
+                    protectionGeneration.TrySetResult(killSwitch.DirectAddressGeneration);
                     await PublishKillSwitchReadyAsync(killSwitchReadyPath);
                     await AppendDiagnosticAsync(logPath, "KILL_SWITCH_ACTIVE");
                     Publish(VpnConnectionState.Connecting, "Kill switch активен. Настраиваем маршруты…");
@@ -412,16 +419,8 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                     host?.RequestStop();
                 }
             }
-            if (permitDynamicDirectAddresses && protection is not null && line.StartsWith("SPLIT_ADDRESS_", StringComparison.Ordinal)
-                && IPAddress.TryParse(line[14..], out var directAddress))
-            {
-                try { await killSwitch.AddDirectAddressesAsync([directAddress]); }
-                catch (Exception updateError)
-                {
-                    error = $"Не удалось обновить исключения kill switch: {updateError.Message}";
-                    host?.RequestStop();
-                }
-            }
+            // The host updates the full direct-address set synchronously around
+            // route changes. SPLIT_ADDRESS events now serve diagnostics only.
             if (line.StartsWith("STAGE_", StringComparison.Ordinal))
             {
                 var message = line switch

@@ -16,6 +16,11 @@ internal sealed class ProfileCatalog(IProfileStore store)
     private readonly ProfileRows visibleRows = [];
     private ILookup<(string SourceId, string Content), ServerItemViewModel>? visibleProfiles;
     private string? visibleSourceId;
+    private HashSet<(string SourceId, string Content)> libraryProfiles = [];
+    private HashSet<ServerItemViewModel> indexedRows = [];
+    private readonly HashSet<ServerItemViewModel> unavailableRows = [];
+    public int UnavailableCount => unavailableRows.Count;
+    public bool Contains(ImportedProfile profile) => libraryProfiles.Contains(Identity(profile));
 
     public ProfileLibrary Library { get; private set; } = new([], []);
     public ObservableCollection<ProfileGroup> Groups { get; } = [];
@@ -34,12 +39,16 @@ internal sealed class ProfileCatalog(IProfileStore store)
             try { store.SaveLibrary(Library); }
             catch { Library = original; } // A naming migration must not make the existing library unavailable.
         }
+        ReindexLibrary();
     }
+
+    private void ReindexLibrary() => libraryProfiles = Library.Profiles.Select(Identity).ToHashSet();
 
     public void Save(ProfileLibrary library)
     {
         store.SaveLibrary(library);
         Library = library;
+        ReindexLibrary();
     }
 
     public int AddImportedProfiles(ProfileGroup source, IReadOnlyList<ImportedProfile> imported)
@@ -100,8 +109,9 @@ internal sealed class ProfileCatalog(IProfileStore store)
         var rows = profiles.Select(profile => existingRows.Remove(profile, out var row) ? row : createRow(profile)).ToArray();
         if (!visibleRows.SequenceEqual(rows))
         {
-            ApplyChanges(rows);
-            ReindexVisibleProfiles(visibleRows);
+            ReindexVisibleProfiles(rows);
+            if (Math.Max(visibleRows.Count, rows.Length) > SmallSortLimit) visibleRows.ReplaceAll(rows);
+            else ApplyChanges(rows);
         }
         return rows;
     }
@@ -148,8 +158,24 @@ internal sealed class ProfileCatalog(IProfileStore store)
         return matchingName;
     }
 
-    private void ReindexVisibleProfiles(IEnumerable<ServerItemViewModel> rows) =>
+    private void ReindexVisibleProfiles(IEnumerable<ServerItemViewModel> rows)
+    {
         visibleProfiles = rows.ToLookup(row => Identity(row.Profile));
+        var next = rows.ToHashSet();
+        foreach (var removed in indexedRows.Except(next)) removed.PropertyChanged -= RowPropertyChanged;
+        foreach (var added in next.Except(indexedRows)) added.PropertyChanged += RowPropertyChanged;
+        indexedRows = next;
+        unavailableRows.Clear();
+        foreach (var row in indexedRows)
+            if (row.IsUnavailable) unavailableRows.Add(row);
+    }
+
+    private void RowPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName != nameof(ServerItemViewModel.IsUnavailable) || sender is not ServerItemViewModel row || !indexedRows.Contains(row)) return;
+        if (row.IsUnavailable) unavailableRows.Add(row);
+        else unavailableRows.Remove(row);
+    }
 
     private void ApplyChanges(ServerItemViewModel[] rows)
     {

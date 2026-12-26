@@ -266,6 +266,7 @@ public sealed class XrayProcessManager : IXrayProcessManager
 
         if (process is null)
         {
+            lifetime?.Dispose();
             return;
         }
 
@@ -390,6 +391,9 @@ public sealed class XrayProcessManager : IXrayProcessManager
             _process.Exited -= OnProcessExited;
             _process.Dispose();
             _process = null;
+            var lifetime = _processLifetime;
+            _processLifetime = null;
+            lifetime?.Dispose();
         }
     }
 

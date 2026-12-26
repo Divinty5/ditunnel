@@ -69,7 +69,7 @@ internal sealed class ProfileProbeHistory(ProfileCatalog catalog)
         var timedOut = !result.IsDeferred && result.Milliseconds is null && result.Message != "Не проверен";
         var previous = Get(server.Profile);
         var key = Identity(server.Profile);
-        if (catalog.Library.Profiles.Any(profile => SameProfile(profile, server.Profile)))
+        if (catalog.Contains(server.Profile))
             snapshots[key] = previous with
             {
                 Text = result.Message,
@@ -98,7 +98,7 @@ internal sealed class ProfileProbeHistory(ProfileCatalog catalog)
     public bool RecordConnectionResult(ImportedProfile profile, ServerProbeResult result, bool connectionAttempt)
     {
         result = ProbePolicy.WithProfileContext(result, profile);
-        if (!catalog.Library.Profiles.Any(candidate => SameProfile(candidate, profile))) return false;
+        if (!catalog.Contains(profile)) return false;
 
         var previous = Get(profile);
         var updated = previous with

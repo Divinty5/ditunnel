@@ -29,7 +29,7 @@ public sealed partial class MainViewModel
         NotifyProfileListChanged();
         OnPropertyChanged(nameof(SelectedSubscriptionUrl)); OnPropertyChanged(nameof(CanShareSubscription));
         OnPropertyChanged(nameof(CanRefreshSelectedSubscription));
-        _ = ResolveCountriesAsync(rows);
+        StartCountryLookup(rows);
     }
 
     private ServerItemViewModel CreateProfileRow(ImportedProfile profile) => probeHistory.CreateRow(profile);
@@ -42,31 +42,48 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(CanRemoveUnavailable));
         OnPropertyChanged(nameof(IsSelectedSubscriptionEmpty));
     }
-    private async Task ResolveCountriesAsync(ServerItemViewModel[] rows)
+    private void StartCountryLookup(ServerItemViewModel[] rows)
     {
-        if (countryResolver is null) return;
-        foreach (var row in rows)
+        if (countryResolver is null || lifetimeCancellation.IsCancellationRequested) return;
+        var generation = ++countryLookupGeneration;
+        countryLookupCancellation?.Cancel();
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetimeCancellation.Token);
+        countryLookupCancellation = cancellation;
+        _ = ResolveCountriesAsync(rows, generation, cancellation);
+    }
+
+    private async Task ResolveCountriesAsync(ServerItemViewModel[] rows, int generation, CancellationTokenSource cancellation)
+    {
+        using (cancellation)
+        try
         {
-            if (lifetimeCancellation.IsCancellationRequested) return;
-            if (row.CountryCode is not null) continue;
-            string? code;
-            try { code = await countryResolver.ResolveAsync(row.Profile, lifetimeCancellation.Token); }
-            catch { continue; }
-            Dispatcher.UIThread.Post(() =>
+            var token = cancellation.Token;
+            foreach (var row in rows)
             {
-                var visible = catalog.FindVisible(row.Profile);
-                if (visible is null || !ReferenceEquals(visible.Profile, row.Profile)) return;
-                probeHistory.RecordCountry(visible.Profile, code);
-                visible.CountryCode = code;
-                var displayed = DisplayProfile;
-                if (displayed is not null && SameProfile(displayed.Profile, visible.Profile))
+                if (token.IsCancellationRequested) return;
+                if (row.CountryCode is not null) continue;
+                string? code;
+                try { code = await countryResolver!.ResolveAsync(row.Profile, token); }
+                catch { continue; }
+                if (token.IsCancellationRequested) return;
+                Dispatcher.UIThread.Post(() =>
                 {
-                    displayed.CountryCode = code;
-                    OnPropertyChanged(nameof(SelectedFlag));
-                    OnPropertyChanged(nameof(HasSelectedFlag));
-                }
-            });
+                    if (token.IsCancellationRequested || generation != countryLookupGeneration) return;
+                    var visible = catalog.FindVisible(row.Profile);
+                    if (visible is null || !ReferenceEquals(visible.Profile, row.Profile)) return;
+                    probeHistory.RecordCountry(visible.Profile, code);
+                    visible.CountryCode = code;
+                    var displayed = DisplayProfile;
+                    if (displayed is not null && SameProfile(displayed.Profile, visible.Profile))
+                    {
+                        displayed.CountryCode = code;
+                        OnPropertyChanged(nameof(SelectedFlag));
+                        OnPropertyChanged(nameof(HasSelectedFlag));
+                    }
+                });
+            }
         }
+        finally { if (ReferenceEquals(countryLookupCancellation, cancellation)) countryLookupCancellation = null; }
     }
     partial void OnSelectedProfileChanged(ServerItemViewModel? value)
     {
@@ -188,6 +205,7 @@ public sealed partial class MainViewModel
         {
             if (!storageAvailable) throw new IOException();
             var removedProfiles = catalog.RemoveProfiles(predicate, deletedGroupId);
+            PruneSelectionSettings();
             preferredSourceId ??= SelectedGroup?.Id ?? activeProfile?.Profile.SourceId;
             foreach (var removed in removedProfiles) probeHistory.Remove(removed);
             if (IsProbing) profilesRemovedDuringProbe = true;
@@ -200,6 +218,21 @@ public sealed partial class MainViewModel
             Notice = message;
         }
         catch { Notice = "Не удалось сохранить изменения. Профили не удалены."; }
+    }
+
+    private void PruneSelectionSettings()
+    {
+        var sources = catalog.Library.Profiles.Select(profile => profile.SourceId)
+            .Concat(catalog.Library.EmptySubscriptions.Select(source => source.SourceId)).ToHashSet(StringComparer.Ordinal);
+        var changed = false;
+        foreach (var key in selectionSettings.SelectedServers.Keys.Where(key => !sources.Contains(key)).ToArray())
+            changed |= selectionSettings.SelectedServers.Remove(key);
+        if (selectionSettings.SelectedSourceId is { } sourceId && !sources.Contains(sourceId))
+        {
+            selectionSettings.SelectedSourceId = null;
+            changed = true;
+        }
+        if (changed) try { persistSelection(); } catch { }
     }
 
     private void RemoveDisplayedProfiles(Func<ImportedProfile, bool> predicate)
@@ -239,7 +272,9 @@ public sealed partial class MainViewModel
                 ? existing?.Name ?? fragmentName ?? (string.IsNullOrWhiteSpace(pathName) ? null : pathName)
                     ?? (sourceUrl is null ? "Ручной профиль" : "Подписка") + $" {Groups.Count + 1}"
                 : ImportName.Trim();
-            var imported = await importer.ImportAsync(input, subscriptionName: sourceName);
+            var token = lifetimeCancellation.Token;
+            var imported = await importer.ImportAsync(input, token, subscriptionName: sourceName);
+            token.ThrowIfCancellationRequested();
             if (sourceUrl is null)
             {
                 var name = string.IsNullOrWhiteSpace(ImportName) && imported.Count == 1
@@ -247,6 +282,7 @@ public sealed partial class MainViewModel
                 sourceName = ManualProfileNames.Unique(name, Groups.Select(group => group.Name));
             }
             if (!storageAvailable) { ImportMessage = "Хранилище недоступно. Сохранённый файл защищён от перезаписи."; return; }
+            token.ThrowIfCancellationRequested();
             var added = catalog.AddImportedProfiles(new(sourceId, sourceName, sourceUrl), imported);
             RebuildGroups(ConnectionState == VpnConnectionState.Connected ? SelectedGroup?.Id : sourceId);
             Notice = added == 0 ? "Эти серверы уже есть в подписке."
@@ -258,6 +294,7 @@ public sealed partial class MainViewModel
         catch (HttpRequestException error) when (ProbePolicy.Classify(error) == "Tls")
         { AppDiagnosticEvents.Failure("Import", error); ImportMessage = "Не удалось импортировать: сертификат подписки не прошёл проверку. Проверьте срок действия сертификата и адрес сервера."; }
         catch (HttpRequestException error) { AppDiagnosticEvents.Failure("Import", error); ImportMessage = "Не удалось импортировать. Проверьте адрес и доступность подписки."; }
+        catch (OperationCanceledException) when (lifetimeCancellation.IsCancellationRequested) { }
         catch (OperationCanceledException error) { AppDiagnosticEvents.Failure("Import", error, lifetimeCancellation.IsCancellationRequested); ImportMessage = "Не удалось импортировать: сервер не ответил вовремя."; }
         catch (Exception error) { AppDiagnosticEvents.Failure("Import", error); ImportMessage = "Не удалось импортировать или сохранить профили. Существующие профили сохранены."; }
         finally { IsBusy = false; }

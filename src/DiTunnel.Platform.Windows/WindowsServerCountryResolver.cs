@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using DiTunnel.Core.Connection;
 using DiTunnel.Core.Profiles;
@@ -10,7 +9,7 @@ public sealed class WindowsServerCountryResolver : IServerCountryResolver
 {
     private readonly Lazy<Task<GeoIpDatabase>> database = new(() => Task.Run(() =>
         GeoIpDatabase.Load(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Runtime", "country-geoip.dat")))));
-    private readonly ConcurrentDictionary<string, Task<string?>> cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ServerCountryLookupCache cache = new();
 
     public async Task<string?> ResolveAsync(ImportedProfile profile, CancellationToken cancellationToken = default)
     {
@@ -18,7 +17,7 @@ public sealed class WindowsServerCountryResolver : IServerCountryResolver
         {
             var host = AmneziaWgProfileConverter.IsAmneziaWg(profile)
                 ? AmneziaWgProfileConverter.Convert(profile).ServerHost : XrayProfileConverter.Convert(profile).ServerHost;
-            return await cache.GetOrAdd(host, LookupAsync).WaitAsync(cancellationToken);
+            return await cache.ResolveAsync(host, LookupAsync, cancellationToken);
         }
         catch { return null; }
     }

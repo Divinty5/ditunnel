@@ -45,13 +45,18 @@ internal sealed class LinuxUpdateInstaller : IUpdateInstaller
             {
                 var buffer = new byte[81920];
                 long total = 0;
+                int lastProgress = -1;
                 int count;
                 while ((count = await source.ReadAsync(buffer, token)) != 0)
                 {
                     total += count;
                     if (total > MaximumBytes) throw new InvalidDataException();
                     await target.WriteAsync(buffer.AsMemory(0, count), token);
-                    if (length > 0) progress?.Report((int)Math.Clamp(total * 100 / length.Value, 0, 100));
+                    if (length > 0)
+                    {
+                        var percent = (int)Math.Min(99, total * 100 / length.Value);
+                        if (percent != lastProgress) { lastProgress = percent; progress?.Report(percent); }
+                    }
                 }
             }
             if (!await MatchesChecksumAsync(temporary, hash, token))

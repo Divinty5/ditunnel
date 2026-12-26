@@ -9,7 +9,7 @@ public sealed class GeoIpDatabase
     private readonly Dictionary<UInt128, string>?[] ipv4 = new Dictionary<UInt128, string>?[33];
     private readonly Dictionary<UInt128, string>?[] ipv6 = new Dictionary<UInt128, string>?[129];
 
-    public static GeoIpDatabase Load(byte[] bytes)
+    public static GeoIpDatabase Load(ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length > 64 * 1024 * 1024) throw new FormatException("GeoIP database is too large.");
         var database = new GeoIpDatabase();

@@ -41,13 +41,18 @@ internal static class AndroidApkDownload
             {
                 var buffer = new byte[81920];
                 long received = 0;
+                int lastProgress = -1;
                 int read;
                 while ((read = await input.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
                 {
                     received += read;
                     if (received > MaximumBytes) throw new InvalidDataException();
                     await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
-                    if (length > 0) progress?.Report((int)Math.Min(99, received * 100 / length.Value));
+                    if (length > 0)
+                    {
+                        var percent = (int)Math.Min(99, received * 100 / length.Value);
+                        if (percent != lastProgress) { lastProgress = percent; progress?.Report(percent); }
+                    }
                 }
                 if (received == 0 || length.HasValue && received != length.Value) throw new InvalidDataException();
             }

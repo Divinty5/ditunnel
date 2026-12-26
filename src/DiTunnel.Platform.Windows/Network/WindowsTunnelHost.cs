@@ -24,6 +24,7 @@ internal sealed class WindowsTunnelHost : IDisposable
     private readonly TunnelHostOptions options;
     private readonly ITunnelNetwork network;
     private readonly Func<string, string[], ITunnelCore>? startCore;
+    private readonly Func<IPAddress[], CancellationToken, Task>? replaceDirectAddresses;
     private readonly List<NetworkRoute> ownedRoutes = [];
     private readonly Dictionary<string, NetworkRoute> splitRoutes = new(StringComparer.Ordinal);
     private ITunnelCore? xray;
@@ -36,11 +37,13 @@ internal sealed class WindowsTunnelHost : IDisposable
     internal bool HasExited => completion.IsCompleted;
     internal int ExitCode { get; private set; }
 
-    internal WindowsTunnelHost(TunnelHostOptions options, ITunnelNetwork? network = null, Func<string, string[], ITunnelCore>? startCore = null)
+    internal WindowsTunnelHost(TunnelHostOptions options, ITunnelNetwork? network = null, Func<string, string[], ITunnelCore>? startCore = null,
+        Func<IPAddress[], CancellationToken, Task>? replaceDirectAddresses = null)
     {
         this.options = options;
         this.network = network ?? new TunnelNetwork();
         this.startCore = startCore;
+        this.replaceDirectAddresses = replaceDirectAddresses;
         completion = Task.Run(RunAsync);
     }
 
@@ -178,11 +181,18 @@ internal sealed class WindowsTunnelHost : IDisposable
         CheckCores();
     }
 
-    private void UpdateSplitRoutes(IEnumerable<string> addresses, PhysicalUplink uplink)
+    private async Task UpdateSplitRoutesAsync(IEnumerable<string> addresses, PhysicalUplink uplink)
     {
         if (options.SplitMode == SplitTunnelMode.ProxyAll) return;
         var desired = addresses.Where(a => a != options.Server.ToString() && !options.DnsServers.Contains(a)
-            && (!IPAddress.TryParse(a, out var address) || !network.IsCorporateDestination(address))).ToHashSet();
+            && IPAddress.TryParse(a, out var address) && address.AddressFamily == AddressFamily.InterNetwork && !network.IsCorporateDestination(address)).ToHashSet();
+        var previous = splitRoutes.Keys.ToHashSet();
+        if (previous.SetEquals(desired)) return;
+        var synchronize = options.SplitMode == SplitTunnelMode.BypassSelected ? replaceDirectAddresses : null;
+        // Revoke stale permits before deleting routes. Add new permits only after
+        // routing is installed; an error stops the host with protection retained.
+        if (synchronize is not null && previous.Except(desired).Any())
+            await synchronize(previous.Intersect(desired).Select(IPAddress.Parse).ToArray(), stopping.Token);
         foreach (var address in splitRoutes.Keys.Except(desired).ToArray())
         {
             var old = splitRoutes[address];
@@ -198,6 +208,8 @@ internal sealed class WindowsTunnelHost : IDisposable
             splitRoutes[address] = route;
             Emit("SPLIT_ADDRESS_" + address);
         }
+        if (synchronize is not null && desired.Except(previous).Any())
+            await synchronize(desired.Select(IPAddress.Parse).ToArray(), stopping.Token);
     }
 
     private async Task RefreshSplitAsync(PhysicalUplink uplink)
@@ -212,12 +224,18 @@ internal sealed class WindowsTunnelHost : IDisposable
         {
             try
             {
+                // Literal rules are permanent selections, not expiring DNS answers.
+                if (IPAddress.TryParse(name, out var literal))
+                {
+                    if (literal.AddressFamily == AddressFamily.InterNetwork) addresses.Add(literal.ToString());
+                    continue;
+                }
                 var resolved = await network.ResolveAsync(name, stopping.Token);
                 foreach (var address in resolved.Where(a => a.AddressFamily == AddressFamily.InterNetwork)) addresses.Add(address.ToString());
             }
             catch (Exception error) when (error is SocketException or TimeoutException) { }
         }
-        UpdateSplitRoutes(addresses, uplink);
+        await UpdateSplitRoutesAsync(addresses, uplink);
     }
 
     private async Task RunAsync()
@@ -280,7 +298,7 @@ internal sealed class WindowsTunnelHost : IDisposable
                     foreach (var prefix in new[] { "::/1", "8000::/1" }) AddRoute(new(prefix, tunnelIndex, "::"));
             }
             ConfigureDnsRoutes(!corporateDns);
-            UpdateSplitRoutes(options.SplitAddresses.Select(a => a.ToString()), uplink);
+            await UpdateSplitRoutesAsync(options.SplitAddresses.Select(a => a.ToString()), uplink);
             Stage("DNS_RULE");
             if (corporateDns) Emit("CORPORATE_DNS_PRESERVED");
             else Emit(network.InstallDns(tunnelIndex, options.Name, options.DnsServers) ? "DNS_INTERFACE_READY" : "DNS_NRPT_READY");
@@ -378,6 +396,12 @@ internal sealed class WindowsTunnelHost : IDisposable
         {
             stopping.Cancel();
             Emit("STAGE_CLEANUP");
+            // A stopped/failed tunnel must not keep its direct-address permits.
+            // A newer protected transition has already narrowed them; its generation
+            // guard rejects this older host's cleanup callback.
+            if (options.SplitMode == SplitTunnelMode.BypassSelected && replaceDirectAddresses is not null && splitRoutes.Count > 0)
+                try { await replaceDirectAddresses([], CancellationToken.None); }
+                catch { cleanupFailed = true; }
             foreach (var route in ownedRoutes.AsEnumerable().Reverse())
                 try { network.RemoveRoute(route); }
                 catch { if (route.InterfaceIndex != tunnelIndex) cleanupFailed = true; }

@@ -261,19 +261,37 @@ public sealed class AndroidServerProbe(Context context) : IProgressiveServerProb
         var network = PhysicalNetwork() ?? throw new AndroidProbeException("Сеть", "Offline");
         using var socket = network.SocketFactory?.CreateSocket()
             ?? throw new InvalidOperationException("Android не создал сетевой сокет.");
-        using var registration = cancellationToken.Register(socket.Close);
-        var watch = Stopwatch.StartNew();
-        Java.Net.InetAddress? address;
+        var closed = 0;
+        void Close()
+        {
+            if (Interlocked.Exchange(ref closed, 1) != 0) return;
+            try { socket.Close(); }
+            catch (Java.Lang.Exception) { } // Keep the original probe diagnosis.
+        }
+        using var registration = cancellationToken.Register(Close);
         try
         {
-            address = System.Net.IPAddress.TryParse(host, out var parsed)
-                ? Java.Net.InetAddress.GetByAddress(parsed.GetAddressBytes())
-                : (network.GetAllByName(host) ?? []).FirstOrDefault();
+            cancellationToken.ThrowIfCancellationRequested();
+            var watch = Stopwatch.StartNew();
+            Java.Net.InetAddress? address;
+            try
+            {
+                address = System.Net.IPAddress.TryParse(host, out var parsed)
+                    ? Java.Net.InetAddress.GetByAddress(parsed.GetAddressBytes())
+                    : (network.GetAllByName(host) ?? []).FirstOrDefault();
+            }
+            catch (Exception error) { throw new AndroidProbeException("DNS сервера", AndroidProbePolicy.Classify(error)); }
+            if (address is null) throw new AndroidProbeException("DNS сервера", "Dns");
+            using (address)
+            using (var endpoint = new Java.Net.InetSocketAddress(address, port))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                socket.Connect(endpoint, 8000);
+                cancellationToken.ThrowIfCancellationRequested();
+                return watch.Elapsed.TotalMilliseconds;
+            }
         }
-        catch (Exception error) { throw new AndroidProbeException("DNS сервера", AndroidProbePolicy.Classify(error)); }
-        if (address is null) throw new AndroidProbeException("DNS сервера", "Dns");
-        socket.Connect(new Java.Net.InetSocketAddress(address, port), 8000);
-        return watch.Elapsed.TotalMilliseconds;
+        finally { Close(); }
     }
 
     private Network? PhysicalNetwork() => context.GetSystemService(Context.ConnectivityService) is ConnectivityManager manager

@@ -57,6 +57,8 @@ public sealed class WindowsKillSwitchController : INetworkProtectionController
     private bool installed;
     private ulong activeTunnelLuid;
     private KillSwitchConfiguration? activeConfiguration;
+    private long directAddressGeneration;
+    internal long DirectAddressGeneration => Volatile.Read(ref directAddressGeneration);
     public NetworkProtectionStatus Status { get; private set; } = NetworkProtectionStatus.Inactive;
     public event EventHandler<NetworkProtectionStatus>? StatusChanged;
 
@@ -82,6 +84,7 @@ public sealed class WindowsKillSwitchController : INetworkProtectionController
             activeTunnelLuid = nextTunnelLuid;
             installed = true;
             activeConfiguration = configuration;
+            Interlocked.Increment(ref directAddressGeneration);
             SetStatus(NetworkProtectionState.Active, "Kill switch активен.");
         }
         catch (Exception error)
@@ -107,6 +110,7 @@ public sealed class WindowsKillSwitchController : INetworkProtectionController
             installed = false;
             activeTunnelLuid = 0;
             activeConfiguration = null;
+            Interlocked.Increment(ref directAddressGeneration);
             SetStatus(NetworkProtectionState.Inactive, "Kill switch выключен.");
         }
         catch (Exception error)
@@ -154,23 +158,35 @@ public sealed class WindowsKillSwitchController : INetworkProtectionController
             Install(nextConfiguration, activeTunnelLuid);
             installed = true;
             activeConfiguration = nextConfiguration;
+            Interlocked.Increment(ref directAddressGeneration);
         }
         finally { gate.Release(); }
     }
 
-    public async Task AddDirectAddressesAsync(IEnumerable<IPAddress> addresses, CancellationToken cancellationToken = default)
+    // Only the current tunnel may change its complete direct-address snapshot.
+    // In particular an old DNS refresh must not overwrite a prepared transition.
+    internal async Task ReplaceDirectAddressesAsync(IEnumerable<IPAddress> addresses, long generation, CancellationToken cancellationToken = default)
     {
         await gate.WaitAsync(cancellationToken);
         try
         {
-            if (!installed || activeTunnelLuid == 0 || activeConfiguration is null) return;
-            var merged = (activeConfiguration.DirectAddresses ?? []).Concat(addresses)
-                .Where(address => address.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
-                .Distinct().ToArray();
-            if (merged.SequenceEqual(activeConfiguration.DirectAddresses ?? [])) return;
-            var updated = activeConfiguration with { DirectAddresses = merged };
-            Install(updated, activeTunnelLuid);
-            activeConfiguration = updated;
+            if (generation != DirectAddressGeneration || !installed || activeTunnelLuid == 0 || activeConfiguration is null) return;
+            var updated = activeConfiguration with { DirectAddresses = addresses.Distinct().ToArray() };
+            if ((activeConfiguration.DirectAddresses ?? []).ToHashSet().SetEquals(updated.DirectAddresses!)) return;
+            try
+            {
+                Install(updated, activeTunnelLuid);
+                activeConfiguration = updated;
+            }
+            catch
+            {
+                // The failed transaction retained the previous filter set. Try to
+                // narrow it to zero direct exceptions before the host rolls back.
+                var blocked = activeConfiguration with { DirectAddresses = [] };
+                try { Install(blocked, activeTunnelLuid); activeConfiguration = blocked; }
+                catch { /* Preserve the previous armed WFP transaction on failure. */ }
+                throw;
+            }
         }
         finally { gate.Release(); }
     }

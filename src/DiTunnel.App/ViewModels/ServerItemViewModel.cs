@@ -48,6 +48,7 @@ public sealed partial class ServerItemViewModel(ImportedProfile profile) : Obser
     private int probeAttempts = 1;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ProbeBrush))]
+    [NotifyPropertyChangedFor(nameof(IsUnavailable))]
     private bool probeTimedOut;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ProbeDisplayText))]
@@ -57,11 +58,13 @@ public sealed partial class ServerItemViewModel(ImportedProfile profile) : Obser
     [NotifyPropertyChangedFor(nameof(ProbeStatusText))]
     [NotifyPropertyChangedFor(nameof(ProbeDisplayText))]
     [NotifyPropertyChangedFor(nameof(ProbeBrush))]
+    [NotifyPropertyChangedFor(nameof(IsUnavailable))]
     private bool isProbePending;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ProbeStatusText))]
     [NotifyPropertyChangedFor(nameof(ProbeDisplayText))]
     [NotifyPropertyChangedFor(nameof(ProbeBrush))]
+    [NotifyPropertyChangedFor(nameof(IsUnavailable))]
     private ServerProbeResult? activeProbeResult;
 
     private bool connectionAttemptFailed;
@@ -74,7 +77,9 @@ public sealed partial class ServerItemViewModel(ImportedProfile profile) : Obser
         var wasUnavailable = IsUnavailable;
         connectionAttemptFailed = attemptFailed;
         ActiveProbeResult = result;
-        return wasUnavailable != IsUnavailable;
+        var changed = wasUnavailable != IsUnavailable;
+        if (changed) OnPropertyChanged(nameof(IsUnavailable));
+        return changed;
     }
     private double? DisplayedProbeMilliseconds => ActiveProbeResult is { } active ? active.Milliseconds : ProbeMilliseconds;
     public string ProbeStatusText => IsProbePending ? "Проверяем…" : ActiveProbeResult?.Message ?? ProbeText;

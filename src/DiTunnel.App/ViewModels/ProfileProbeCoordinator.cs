@@ -27,12 +27,15 @@ internal sealed class ProfileProbeCoordinator(IServerProbe? probe, ReleaseTarget
         if (probe is null) return [];
 
         var results = new ServerProbeResult[profiles.Length];
-        using var concurrency = new SemaphoreSlim(mode == ServerProbeMode.Fast ? 8 : 2);
-        await Task.WhenAll(profiles.Select(async (profile, index) =>
+        var next = -1;
+        async Task WorkerAsync()
         {
-            await concurrency.WaitAsync(cancellationToken);
-            try
+            while (true)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                var index = Interlocked.Increment(ref next);
+                if (index >= profiles.Length) return;
+                var profile = profiles[index];
                 ServerProbeResult result;
                 try { result = await probe.ProbeAsync(profile, cancellationToken, mode); }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -51,8 +54,9 @@ internal sealed class ProfileProbeCoordinator(IServerProbe? probe, ReleaseTarget
                 results[index] = result;
                 applyResult(index, result);
             }
-            finally { concurrency.Release(); }
-        }));
+        }
+        var workerCount = Math.Min(profiles.Length, mode == ServerProbeMode.Fast ? 8 : 2);
+        await Task.WhenAll(Enumerable.Range(0, workerCount).Select(_ => WorkerAsync()));
         return results;
     }
 
