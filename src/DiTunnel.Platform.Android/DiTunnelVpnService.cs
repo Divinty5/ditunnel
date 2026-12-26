@@ -50,6 +50,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
     private int restarting;
     private long physicalNetworkHandle;
     private PhysicalNetworkMonitor? networkMonitor;
+    private NetworkJourneyJournal? journey;
     private WakeRelay? wakeRelay;
     private SocketDiagnosticsReceiver? socketDiagnosticsReceiver;
     private readonly object networkEvaluationGate = new();
@@ -65,6 +66,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
     public override void OnCreate()
     {
         base.OnCreate();
+        try { journey = new(AndroidNetworkJourney.PathFor(this, service: true)); } catch { }
         AndroidVpnRuntimeState.SetStarting(this, OwnsRecovery);
         CreateNotificationChannel();
         wakeRelay = new WakeRelay(this);
@@ -243,6 +245,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             if (!SetUnderlyingNetworks([physicalNetwork]))
                 throw new AndroidProbeException("TUN", "Connection");
             physicalNetworkHandle = physicalNetwork.NetworkHandle;
+            AndroidNetworkJourney.Bind(journey, this, physicalNetwork);
 
             dialerController = new XrayDialerController(this, physicalNetwork.NetworkHandle);
             global::LibXray.LibXray.RegisterDialerController(dialerController);
@@ -311,7 +314,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
     {
         if (!OwnsRecovery || networkMonitor is not null) return;
         var manager = (global::Android.Net.ConnectivityManager)GetSystemService(ConnectivityService)!;
-        networkMonitor = new PhysicalNetworkMonitor(ScheduleNetworkEvaluation);
+        networkMonitor = new PhysicalNetworkMonitor(ScheduleNetworkEvaluation, journey);
         using var builder = new global::Android.Net.NetworkRequest.Builder();
         manager.RegisterNetworkCallback(builder.AddCapability(global::Android.Net.NetCapability.Internet)!
             .AddCapability(global::Android.Net.NetCapability.NotVpn)!.Build()!, networkMonitor);
@@ -337,6 +340,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             if (!OwnsRecovery || !xrayRunning) return;
             var boundNetwork = physicalNetworkHandle;
             if (PhysicalNetwork()?.NetworkHandle == boundNetwork) return;
+            try { journey?.Recovery(); } catch { }
             // Existing QUIC/UDP sockets remain bound to the old network. Updating
             // Android's VPN metadata cannot migrate them; recreate the native session.
             await RestartForRecoveryAsync(boundNetwork);
@@ -394,11 +398,19 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
         networkMonitor = null;
     }
 
-    private sealed class PhysicalNetworkMonitor(Action changed) : global::Android.Net.ConnectivityManager.NetworkCallback
+    private sealed class PhysicalNetworkMonitor(Action changed, NetworkJourneyJournal? journey) : global::Android.Net.ConnectivityManager.NetworkCallback
     {
         public override void OnAvailable(global::Android.Net.Network network) => changed();
-        public override void OnLost(global::Android.Net.Network network) => changed();
-        public override void OnCapabilitiesChanged(global::Android.Net.Network network, global::Android.Net.NetworkCapabilities capabilities) => changed();
+        public override void OnLost(global::Android.Net.Network network)
+        {
+            try { journey?.Lost(network.NetworkHandle); } catch { }
+            changed();
+        }
+        public override void OnCapabilitiesChanged(global::Android.Net.Network network, global::Android.Net.NetworkCapabilities capabilities)
+        {
+            AndroidNetworkJourney.Observe(journey, network, capabilities);
+            changed();
+        }
     }
 
     private sealed class WakeRelay(DiTunnelVpnService service) : BroadcastReceiver

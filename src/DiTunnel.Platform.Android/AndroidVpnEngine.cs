@@ -24,6 +24,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     private PhysicalNetworkCallback? networkCallback;
     private RuntimeNetworkCallback? runtimeNetworkCallback;
     private readonly AndroidNetworkRecoveryDiagnostics networkRecovery;
+    private readonly NetworkJourneyJournal journey;
     private CancellationTokenSource? recoveryCancellation;
     private readonly object networkSignalLock = new();
     private TaskCompletionSource networkChanged = NewNetworkSignal();
@@ -45,6 +46,8 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         AndroidVpnServiceBridge.Register(this.context);
         AndroidVpnServiceBridge.StatusReceived += OnServiceStatusReceived;
         networkRecovery = new(this.context.GetSystemService(Context.ConnectivityService) as ConnectivityManager);
+        journey = new(AndroidNetworkJourney.PathFor(this.context, service: false));
+        journey.Status(status);
         RegisterNetworkMonitor();
         if (status.State == VpnConnectionState.Connected) StartHealthMonitor();
         else if (CanRecoverAfterSystemStop) _ = RecoverConnectionAsync();
@@ -69,6 +72,8 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     public bool IsNetworkProtectionActive => AndroidVpnRuntimeState.IsVpnProcessRunning(context);
     public bool ManagesTunnelHealth => true;
     public string NetworkRecoveryReport => networkRecovery.Report;
+    public bool HasNetworkJourneyDiagnostics => true;
+    public string NetworkJourneyReport => journey.Report(AndroidNetworkJourney.PathFor(context, service: true));
     public event EventHandler<VpnStatus>? StatusChanged;
     // Owned by the foreground control service, independently of an Activity. A fresh
     // native process is started explicitly; Sticky restart is only the OS fallback.
@@ -454,7 +459,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     {
         var manager = context.GetSystemService(Context.ConnectivityService) as ConnectivityManager;
         if (manager is null || networkCallback is not null) return;
-        var callback = new PhysicalNetworkCallback(ScheduleNetworkEvaluation);
+        var callback = new PhysicalNetworkCallback(ScheduleNetworkEvaluation, journey);
         networkCallback = callback;
         using var builder = new global::Android.Net.NetworkRequest.Builder()
             ?? throw new InvalidOperationException("Android не создал запрос наблюдения за сетью.");
@@ -649,6 +654,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     private void SetStatus(VpnStatus value)
     {
         AndroidAppDiagnostics.Record(AppDiagnosticEventKind.VpnStateChanged, value.State.ToString());
+        try { journey.Status(value); } catch { }
         if (value.Probe is { Milliseconds: null, Diagnostics: { } diagnostics } && diagnostics.ErrorType != "None")
             AppDiagnosticEvents.Record(new(DateTimeOffset.UtcNow, AppDiagnosticEventKind.WorkerExited, diagnostics.ErrorType,
                 Stage: diagnostics.Stage, DurationMilliseconds: (long)diagnostics.DurationMilliseconds));
@@ -656,7 +662,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         StatusChanged?.Invoke(this, value);
     }
 
-    private sealed class PhysicalNetworkCallback(Action changed) : ConnectivityManager.NetworkCallback
+    private sealed class PhysicalNetworkCallback(Action changed, NetworkJourneyJournal journey) : ConnectivityManager.NetworkCallback
     {
         private readonly object gate = new();
         private readonly HashSet<long> availableNetworks = [];
@@ -680,11 +686,13 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         public override void OnLost(global::Android.Net.Network network)
         {
             lock (gate) availableNetworks.Remove(network.NetworkHandle);
+            try { journey.Lost(network.NetworkHandle); } catch { }
             changed();
         }
 
         public override void OnCapabilitiesChanged(global::Android.Net.Network network, global::Android.Net.NetworkCapabilities capabilities)
         {
+            AndroidNetworkJourney.Observe(journey, network, capabilities);
             var available = PhysicalNetworkSelection.CanUse(
                 capabilities.HasCapability(NetCapability.NotVpn),
                 capabilities.HasCapability(NetCapability.Internet),

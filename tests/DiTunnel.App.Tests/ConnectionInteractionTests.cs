@@ -21,6 +21,9 @@ public sealed class ConnectionInteractionTests
         public bool RequiresAdministrator => false;
         public bool IsNetworkProtectionActive => Status.State == VpnConnectionState.Connected;
         public string NetworkRecoveryReport { get; set; } = "";
+        public bool HasNetworkJourneyDiagnostics { get; set; }
+        public int JourneyReads { get; private set; }
+        public string NetworkJourneyReport { get { JourneyReads++; return HasNetworkJourneyDiagnostics ? "Сетевой журнал Android" : ""; } }
         public bool FailCleanup;
         public bool HangCleanup;
         public bool Cancelled;
@@ -495,6 +498,17 @@ public sealed class ConnectionInteractionTests
         vm.Notice = "HTTPS · Тайм-аут";
         Assert.Equal("HTTPS · Тайм-аут\n\n" + engine.NetworkRecoveryReport, vm.DiagnosticText);
         Assert.Equal("HTTPS · Тайм-аут", vm.DisplayNotice);
+    }
+
+    [Fact] public void JourneyReportIsAvailableWhenDisconnectedAndReadOnlyOnCopy()
+    {
+        var engine = new Engine { HasNetworkJourneyDiagnostics = true };
+        var vm = new MainViewModel(engine, new Store()) { Notice = "VPN отключён." };
+        Assert.True(vm.HasConnectionError);
+        Assert.Equal(0, engine.JourneyReads);
+        Assert.Contains("Сетевой журнал Android", vm.DiagnosticText);
+        Assert.Equal(1, engine.JourneyReads);
+        Assert.Equal("VPN отключён.", vm.DisplayNotice);
     }
 
     private sealed class SwitchingEngine : IProfileVpnEngine
