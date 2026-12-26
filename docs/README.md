@@ -30,6 +30,7 @@
 ## Архитектура и системные проверки
 
 - [Аудит производительности и ресурсов 0.7.7](audit-performance-0.7.7.md).
+- [0.7.7-travel.2: исключения раздельного туннелирования и реклама](release-0.7.7-travel.2.md).
 - [Android 0.7.7-travel.1: журнал смен сетей](release-0.7.7-travel.1.md).
 
 - ADR: [Xray](adr/0001-xray-runtime.md), [Windows kill switch](adr/0002-windows-kill-switch.md), [Linux](adr/0003-linux-platform-boundaries.md).

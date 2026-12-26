@@ -153,7 +153,7 @@ internal static class SettingsPage
                 Save();
             };
             panel.Children.Add(blockAds);
-            panel.Children.Add(Label("Блокируются известные рекламные домены во всём трафике VPN. Реклама YouTube может не блокироваться, потому что доставляется с тех же доменов, что и видео."));
+            panel.Children.Add(Label("Блокируются известные рекламные домены. В режиме «Обход выбранных» исключения имеют приоритет над фильтром. Реклама YouTube может не блокироваться, поскольку доставляется с тех же доменов, что и видео."));
             strictAdBlocking.IsCheckedChanged += (_, _) =>
             {
                 networkSettingsChangedExplicitly = true;
@@ -161,7 +161,7 @@ internal static class SettingsPage
                 Save();
             };
             panel.Children.Add(strictAdBlocking);
-            panel.Children.Add(Label("Дополнительно блокируются общие домены, через которые мобильные рекламные SDK могут загружать объявления. Некоторые сервисы Яндекса могут перестать работать до отключения строгого режима и переподключения VPN."));
+            panel.Children.Add(Label("Дополнительно блокируются общие домены, через которые мобильные рекламные SDK могут загружать объявления. Сервисы Яндекса могут работать с перебоями; добавьте нужные домены в «Обход выбранных» или отключите строгий режим."));
             var killSwitch = killSwitchControl = new CheckBox { Content = L.T("Kill switch: блокировать трафик вне VPN"), IsChecked = UserSettings.Current.KillSwitchEnabled, IsEnabled = vm.Platform.SupportsKillSwitch };
             var allowLan = new CheckBox { Content = L.T("Разрешать локальную сеть при активном kill switch"), IsChecked = UserSettings.Current.AllowLocalNetwork, IsEnabled = vm.Platform.SupportsKillSwitch && UserSettings.Current.KillSwitchEnabled };
             void SaveProtection()

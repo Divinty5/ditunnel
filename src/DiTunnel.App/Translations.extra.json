@@ -631,13 +631,13 @@
     "es": "Los cambios de red se aplican automáticamente al volver a la pantalla principal. El kill switch utiliza reglas específicas de Windows Filtering Platform.",
     "zh-Hans": "返回主界面时会自动应用网络更改。Kill switch 使用专用的 Windows Filtering Platform 规则。"
   },
-  "Known advertising domains are blocked across all VPN traffic. YouTube ads may not be blocked because they are delivered from the same domains as videos.": {
-    "es": "Se bloquean los dominios publicitarios conocidos en todo el tráfico VPN. Es posible que los anuncios de YouTube no se bloqueen porque se sirven desde los mismos dominios que los vídeos.",
-    "zh-Hans": "在所有 VPN 流量中屏蔽已知广告域名。YouTube 广告可能无法屏蔽，因为它们与视频使用相同的域名。"
+  "Known advertising domains are blocked. In Bypass selected mode, exclusions take precedence over the filter. YouTube ads may not be blocked because they are delivered from the same domains as videos.": {
+    "es": "Se bloquean los dominios publicitarios conocidos. En el modo de omisión de seleccionados, las exclusiones tienen prioridad sobre el filtro. Es posible que los anuncios de YouTube no se bloqueen porque se sirven desde los mismos dominios que los vídeos.",
+    "zh-Hans": "屏蔽已知广告域名。在绕过所选模式下，排除规则优先于过滤器。YouTube 广告可能无法屏蔽，因为它们与视频使用相同的域名。"
   },
-  "Also blocks shared domains that mobile advertising SDKs may use to load ads. Some Yandex services may stop working until strict mode is disabled and the VPN is reconnected.": {
-    "es": "También bloquea dominios compartidos que los SDK de publicidad móvil pueden usar para cargar anuncios. Algunos servicios de Yandex pueden dejar de funcionar hasta desactivar el modo estricto y reconectar la VPN.",
-    "zh-Hans": "同时屏蔽移动广告 SDK 可能用于加载广告的共用域名。部分 Yandex 服务可能无法使用，直到关闭严格模式并重新连接 VPN。"
+  "Also blocks shared domains that mobile advertising SDKs may use to load ads. Some Yandex services may be disrupted; add the required domains to Bypass selected or turn off strict mode.": {
+    "es": "También bloquea dominios compartidos que los SDK de publicidad móvil pueden usar para cargar anuncios. Algunos servicios de Yandex pueden verse afectados; añada los dominios necesarios a la omisión de seleccionados o desactive el modo estricto.",
+    "zh-Hans": "同时屏蔽移动广告 SDK 可能用于加载广告的共用域名。部分 Yandex 服务可能受影响；请将所需域名加入绕过所选列表，或关闭严格模式。"
   },
   "For complete traffic blocking outside the VPN, use Android system settings: Always-on VPN and Block connections without VPN. The Windows kill switch is unavailable on Android.": {
     "es": "Para bloquear todo el tráfico fuera de la VPN, use los ajustes de Android: VPN siempre activa y bloquear conexiones sin VPN. El kill switch de Windows no está disponible en Android.",

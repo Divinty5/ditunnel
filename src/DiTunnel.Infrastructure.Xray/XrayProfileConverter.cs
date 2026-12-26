@@ -68,6 +68,29 @@ public sealed record XrayProfileConfiguration(string ServerHost, ushort ServerPo
             if (!SupportsIpv6) unsupported.Add("::/0");
             rules.Add(new JsonObject { ["ip"] = unsupported, ["outboundTag"] = "block" });
         }
+        void AddForcedDnsRoute() =>
+            rules.Add(new JsonObject { ["ip"] = new JsonArray((dnsServers ?? ["1.1.1.1", "1.0.0.1"]).Select(value => (JsonNode?)value).ToArray()), ["outboundTag"] = "proxy" });
+
+        void AddSplitRules()
+        {
+            var destinations = splitTunnel.Domains.Where(d => !string.IsNullOrWhiteSpace(d)).Select(SplitTunnelPolicy.NormalizeDomain).Where(d => d.Length > 0).ToArray();
+            var domains = destinations.Where(d => !IPAddress.TryParse(d, out _)).Select(d => (JsonNode?)$"domain:{d}").ToArray();
+            var addresses = destinations.Where(d => IPAddress.TryParse(d, out _)).Select(d => (JsonNode?)d).ToArray();
+            var processes = splitTunnel.Processes.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => (JsonNode?)p.Trim()).ToArray();
+            var selectedTag = splitTunnel.Mode == SplitTunnelMode.BypassSelected ? "direct" : "proxy";
+            if (domains.Length > 0) rules.Add(new JsonObject { ["domain"] = new JsonArray(domains), ["outboundTag"] = selectedTag });
+            if (addresses.Length > 0) rules.Add(new JsonObject { ["ip"] = new JsonArray(addresses), ["outboundTag"] = selectedTag });
+            if (processes.Length > 0) rules.Add(new JsonObject { ["process"] = new JsonArray(processes), ["outboundTag"] = selectedTag });
+        }
+
+        // First matching rule wins. Explicit bypass selections must reach the
+        // direct outbound before the ad filter, but never override DNS/family safeguards.
+        var bypassSelected = splitTunnel.Mode == SplitTunnelMode.BypassSelected;
+        if (bypassSelected)
+        {
+            if (IsLocalProxy) AddForcedDnsRoute();
+            AddSplitRules();
+        }
         if (blockAds)
         {
             var blockedDomains = new JsonArray(
@@ -102,16 +125,11 @@ public sealed record XrayProfileConfiguration(string ServerHost, ushort ServerPo
                 ["outboundTag"] = "block"
             });
         }
-        if (IsLocalProxy || splitTunnel.Mode == SplitTunnelMode.ProxySelected)
-            rules.Add(new JsonObject { ["ip"] = new JsonArray((dnsServers ?? ["1.1.1.1", "1.0.0.1"]).Select(value => (JsonNode?)value).ToArray()), ["outboundTag"] = "proxy" });
-        var destinations = splitTunnel.Domains.Where(d => !string.IsNullOrWhiteSpace(d)).Select(SplitTunnelPolicy.NormalizeDomain).Where(d => d.Length > 0).ToArray();
-        var domains = destinations.Where(d => !IPAddress.TryParse(d, out _)).Select(d => (JsonNode?)$"domain:{d}").ToArray();
-        var addresses = destinations.Where(d => IPAddress.TryParse(d, out _)).Select(d => (JsonNode?)d).ToArray();
-        var processes = splitTunnel.Processes.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => (JsonNode?)p.Trim()).ToArray();
-        var selectedTag = splitTunnel.Mode == SplitTunnelMode.BypassSelected ? "direct" : "proxy";
-        if (domains.Length > 0) rules.Add(new JsonObject { ["domain"] = new JsonArray(domains), ["outboundTag"] = selectedTag });
-        if (addresses.Length > 0) rules.Add(new JsonObject { ["ip"] = new JsonArray(addresses), ["outboundTag"] = selectedTag });
-        if (processes.Length > 0) rules.Add(new JsonObject { ["process"] = new JsonArray(processes), ["outboundTag"] = selectedTag });
+        if (!bypassSelected)
+        {
+            if (IsLocalProxy || splitTunnel.Mode == SplitTunnelMode.ProxySelected) AddForcedDnsRoute();
+            AddSplitRules();
+        }
         var result = new JsonObject
         {
             ["log"] = new JsonObject { ["loglevel"] = tun ? "info" : "none" },
