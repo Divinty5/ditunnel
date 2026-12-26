@@ -175,9 +175,10 @@ public sealed class LinuxVpnCoordinatorTests
         var session = new Session { FailStart = true };
         await using var host = new LinuxVpnCoordinator(() => session, (_, _) => Task.CompletedTask);
         await Assert.ThrowsAsync<InvalidOperationException>(() => host.ConnectAsync(":1.1", Guid.NewGuid(), Profile, Allow));
-        Assert.Equal(10, session.Cleanups);
+        Assert.Equal(3, session.Cleanups);
         Assert.True(host.IsIdle);
-        Assert.Equal(10, host.Status.Probe!.Diagnostics!.Connection!.Attempt);
+        Assert.Equal(3, host.Status.Probe!.Diagnostics!.Connection!.Attempt);
+        Assert.Equal(3, host.Status.Probe.Diagnostics.Connection.Limit);
         Assert.Equal("TUN", host.Status.Probe.Diagnostics.Stage);
         Assert.DoesNotContain("synthetic private endpoint", host.Status.Message);
     }

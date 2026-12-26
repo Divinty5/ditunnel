@@ -26,12 +26,12 @@ public sealed class RetryPresentationTests
         try
         {
             vm.ApplyEngineStatus(new(VpnConnectionState.Connected, "VPN подключён", Probe: ProbePolicy.Success(19, "HTTPS", "HTTPS", true)), Store.A);
-            foreach (var attempt in new[] { 1, 4, 10 })
+            foreach (var attempt in new[] { 1, 2, 3 })
             {
-                var failure = ProbePolicy.WithConnectionAttempt(ProbePolicy.Failure(new TimeoutException(), "HTTPS", "HTTPS", 5000, name), attempt, 10);
+                var failure = ProbePolicy.WithConnectionAttempt(ProbePolicy.Failure(new TimeoutException(), "HTTPS", "HTTPS", 5000, name), attempt, 3);
                 vm.ApplyEngineStatus(new(VpnConnectionState.Reconnecting, failure.Message, Probe: failure), Store.A);
                 Assert.Equal("HTTPS · Тайм-аут", vm.Profiles.Single().ProbeDisplayText);
-                Assert.Contains($"Попытка подключения: {attempt} из 10", vm.DiagnosticText);
+                Assert.Contains($"Попытка подключения: {attempt} из 3", vm.DiagnosticText);
                 Assert.DoesNotContain("19 мс", vm.Profiles.Single().ProbeDisplayText);
                 Assert.Equal(VpnStatusText.ForState(VpnConnectionState.Reconnecting), vm.StatusText);
             }

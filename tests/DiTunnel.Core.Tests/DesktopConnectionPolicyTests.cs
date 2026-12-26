@@ -9,7 +9,7 @@ public sealed class DesktopConnectionPolicyTests
     [InlineData("Windows")]
     [InlineData("Android")]
     [InlineData("Linux")]
-    public async Task TenTransientFailuresKeepCurrentAttemptAndStop(string platform)
+    public async Task ThreeTransientFailuresKeepCurrentAttemptAndStop(string platform)
     {
         var calls = 0;
         var history = new ConnectionAttemptHistory();
@@ -19,9 +19,11 @@ public sealed class DesktopConnectionPolicyTests
             var result = history.Record(ProbePolicy.Failure(new TimeoutException(), "Handshake AWG", "HTTPS", 18000, platform), attempt);
             throw new ProbeFailureException(result.Diagnostics!.Stage, result.Diagnostics.ErrorType) { Diagnostics = result.Diagnostics };
         }, (_, _, _) => Task.CompletedTask, default));
-        Assert.Equal(10, calls);
-        Assert.Equal(10, error.Diagnostics!.Connection!.Attempt);
-        Assert.Equal(10, error.Diagnostics.Connection.History.Split('\n').Length);
+        Assert.Equal(3, calls);
+        Assert.Contains("3 попыток", error.Message);
+        Assert.Equal(3, error.Diagnostics!.Connection!.Attempt);
+        Assert.Equal(3, error.Diagnostics.Connection.Limit);
+        Assert.Equal(3, error.Diagnostics.Connection.History.Split('\n').Length);
         Assert.False(error.Diagnostics.ProfileConfirmed);
         Assert.Equal(platform, error.Diagnostics.Platform);
     }

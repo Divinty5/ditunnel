@@ -268,7 +268,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
                     if (!recovering && schedule.Attempt == 1) return;
                     var delay = schedule.Attempt == 1 ? TimeSpan.Zero : schedule.Delay;
                     SetStatus(new(recovering ? VpnConnectionState.Reconnecting : VpnConnectionState.Connecting,
-                        $"Подключаем VPN, попытка {schedule.Attempt} из 10…"));
+                        $"Подключаем VPN, попытка {schedule.Attempt} из {ConnectionAttempts.MaximumAttempts}…"));
                     if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellation);
                     await WaitForAvailablePhysicalNetworkAsync(cancellation);
                 }, token);

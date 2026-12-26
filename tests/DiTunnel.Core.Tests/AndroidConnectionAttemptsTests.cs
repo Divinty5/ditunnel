@@ -14,7 +14,7 @@ public sealed class AndroidConnectionAttemptsTests
     [InlineData("Tls")]
     [InlineData("Dns")]
     [InlineData("ControlService")]
-    public async Task StartingNativeTunnelWithoutVerifiedHttpsStopsAfterExactlyTenAttempts(string kind)
+    public async Task StartingNativeTunnelWithoutVerifiedHttpsStopsAfterExactlyThreeAttempts(string kind)
     {
         var starts = new List<int>();
         var waits = new List<ReconnectSchedule>();
@@ -33,12 +33,13 @@ public sealed class AndroidConnectionAttemptsTests
                 return Task.CompletedTask;
             }, default));
 
-        Assert.Equal(Enumerable.Range(1, 10), starts);
-        Assert.Equal(10, waits.Count);
-        Assert.Equal([1d, 2, 4, 8, 16, 30, 30, 30, 30, 30], waits.Select(item => item.Delay.TotalSeconds));
+        Assert.Equal(Enumerable.Range(1, 3), starts);
+        Assert.Equal(3, waits.Count);
+        Assert.Equal([1d, 2, 4], waits.Select(item => item.Delay.TotalSeconds));
         Assert.Same(final, Assert.IsType<AndroidVpnStartupException>(error.LastError).Result);
         Assert.Equal(kind, error.ErrorType);
-        Assert.Equal(10, error.Diagnostics!.DurationMilliseconds);
+        Assert.Equal(3, error.Diagnostics!.DurationMilliseconds);
+        Assert.Contains("3 попыток", error.Message);
         Assert.False(error.Diagnostics.ProfileConfirmed);
     }
 
@@ -69,7 +70,7 @@ public sealed class AndroidConnectionAttemptsTests
             AndroidConnectionAttempts.RequireVerified(Failure("Tls", attempts));
             return Task.CompletedTask;
         }, (_, _, _) => Task.CompletedTask, default));
-        Assert.Equal(10, attempts);
+        Assert.Equal(3, attempts);
     }
 
     [Fact]
@@ -91,7 +92,7 @@ public sealed class AndroidConnectionAttemptsTests
     }
 
     [Fact]
-    public async Task CancellationInsideAnAttemptDoesNotTurnIntoTenFailures()
+    public async Task CancellationInsideAnAttemptDoesNotTurnIntoThreeFailures()
     {
         using var cancellation = new CancellationTokenSource();
         var attempts = 0;

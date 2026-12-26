@@ -4,7 +4,7 @@ public sealed class ConnectionAttemptsExhaustedException : ProbeFailureException
 {
     public ConnectionAttemptsExhaustedException(Exception lastError)
         : base((lastError as ProbeFailureException)?.Stage ?? "Подключение к серверу", ProbePolicy.Classify(lastError),
-            "Не удалось подключиться после 10 попыток. Повторите подключение вручную.")
+            $"Не удалось подключиться после {ConnectionAttempts.MaximumAttempts} попыток. Повторите подключение вручную.")
     {
         LastError = lastError;
         Diagnostics = (lastError as ProbeFailureException)?.Diagnostics;
@@ -16,6 +16,8 @@ public sealed class ConnectionAttemptsExhaustedException : ProbeFailureException
 // tunnel may complete an attempt; merely starting the native service is not enough.
 public static class ConnectionAttempts
 {
+    public const int MaximumAttempts = 3;
+
     public static bool IsVerified(ServerProbeResult result) =>
         result.Milliseconds is not null && result.Diagnostics?.ProfileConfirmed == true;
 
@@ -56,7 +58,7 @@ public static class ConnectionAttempts
                 consecutiveCoreFailures = error is ProbeFailureException { Stage: "Xray", ErrorType: "Runtime" }
                     ? consecutiveCoreFailures + 1 : 0;
                 // A fresh process is already used for each attempt. Repeating the
-                // same local startup failure ten times does not test the network.
+                // same local startup failure repeatedly does not test the network.
                 if (consecutiveCoreFailures >= 2) throw;
                 lastError = error;
             }
@@ -71,6 +73,6 @@ public sealed class ConnectionAttemptHistory
     {
         if (result.Diagnostics is not { } diagnostics) return result;
         attempts[attempt] = diagnostics.AttemptLine(attempt);
-        return result with { Diagnostics = diagnostics with { Connection = new(attempt, 10, string.Join("\n", attempts.Values)) } };
+        return result with { Diagnostics = diagnostics with { Connection = new(attempt, ConnectionAttempts.MaximumAttempts, string.Join("\n", attempts.Values)) } };
     }
 }

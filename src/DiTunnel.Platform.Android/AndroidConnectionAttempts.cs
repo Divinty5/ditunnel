@@ -6,7 +6,7 @@ internal sealed class AndroidConnectionAttemptsExhaustedException : ProbeFailure
 {
     internal AndroidConnectionAttemptsExhaustedException(Exception lastError)
         : base((lastError as ProbeFailureException)?.Stage ?? "Подключение к серверу", ProbePolicy.Classify(lastError),
-            "Не удалось подключиться после 10 попыток. Повторите подключение вручную.")
+            $"Не удалось подключиться после {ConnectionAttempts.MaximumAttempts} попыток. Повторите подключение вручную.")
     {
         LastError = lastError;
         Diagnostics = (lastError as ProbeFailureException)?.Diagnostics;

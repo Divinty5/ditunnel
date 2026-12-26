@@ -79,7 +79,7 @@ public sealed class ManagedTunnelRecoveryTests
             vm.ApplyEngineStatus(new(VpnConnectionState.Connected, "VPN подключён.", DelayMilliseconds: 19,
                 Probe: ProbePolicy.Success(19, "HTTPS", "HTTPS", true, platform: platform)), profile);
             var failed = ProbePolicy.Failure(new TimeoutException(), "HTTPS", "HTTPS", 5000, platform);
-            engine.Status = new(VpnConnectionState.Error, "Не удалось подключиться после 10 попыток. Повторите подключение вручную.", Probe: failed);
+            engine.Status = new(VpnConnectionState.Error, "Не удалось подключиться после 3 попыток. Повторите подключение вручную.", Probe: failed);
             vm.ApplyEngineStatus(engine.Status, profile);
             Assert.Equal(VpnConnectionState.Error, vm.DisplayConnectionState);
             Assert.Equal("Не удалось подключиться", vm.StatusText);

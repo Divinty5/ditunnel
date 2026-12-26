@@ -36,9 +36,9 @@ public sealed class ConnectionPolicyTests
     }
 
     [Fact]
-    public void ActiveTunnelRecoveryStopsAfterTenFailures()
+    public void ActiveTunnelRecoveryStopsAfterThreeFailures()
     {
-        Assert.NotNull(ReconnectSchedule.CreateForActiveTunnel(9));
-        Assert.Null(ReconnectSchedule.CreateForActiveTunnel(10));
+        Assert.NotNull(ReconnectSchedule.CreateForActiveTunnel(2));
+        Assert.Null(ReconnectSchedule.CreateForActiveTunnel(3));
     }
 }

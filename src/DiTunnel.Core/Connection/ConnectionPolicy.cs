@@ -37,7 +37,7 @@ public sealed record ReconnectSchedule(int Attempt, TimeSpan Delay)
 
     public static ReconnectSchedule? CreateForActiveTunnel(int failedAttempts)
     {
-        if (failedAttempts >= 10) return null;
+        if (failedAttempts >= ConnectionAttempts.MaximumAttempts) return null;
         var seconds = Math.Min(30, Math.Pow(2, Math.Min(Math.Max(0, failedAttempts), 5)));
         return new(Math.Max(0, failedAttempts) + 1, TimeSpan.FromSeconds(seconds));
     }

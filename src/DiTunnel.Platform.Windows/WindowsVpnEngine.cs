@@ -188,7 +188,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
                 await ConnectCoreAsync(profile, cancellation, preserveKillSwitch || IsNetworkProtectionActive, knownServerAddress, transitionRoutes);
             }, async (schedule, error, cancellation) =>
             {
-                Publish(VpnConnectionState.Connecting, $"Подключаем VPN, попытка {schedule.Attempt} из 10…");
+                Publish(VpnConnectionState.Connecting, $"Подключаем VPN, попытка {schedule.Attempt} из {ConnectionAttempts.MaximumAttempts}…");
                 await WaitForPhysicalNetworkAsync(cancellation);
                 if (schedule.Attempt > 1) await Task.Delay(schedule.Delay, cancellation);
             }, intent.Token);

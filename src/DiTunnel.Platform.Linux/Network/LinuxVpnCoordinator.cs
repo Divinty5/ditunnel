@@ -220,7 +220,7 @@ public sealed class LinuxVpnCoordinator(Func<ILinuxVpnSession> createSession, Fu
                 }
             }, async (schedule, error, cancellation) =>
             {
-                lock (gate) status = new(VpnConnectionState.Connecting, $"Подключаем VPN, попытка {schedule.Attempt} из 10…");
+                lock (gate) status = new(VpnConnectionState.Connecting, $"Подключаем VPN, попытка {schedule.Attempt} из {ConnectionAttempts.MaximumAttempts}…");
                 if (schedule.Attempt > 1) await (wait ?? Task.Delay)(schedule.Delay, cancellation).ConfigureAwait(false);
             }, operation.Cancellation.Token).ConfigureAwait(false);
             }
