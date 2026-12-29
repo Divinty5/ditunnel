@@ -86,6 +86,109 @@ public sealed class ReleaseCheckerTests
         Assert.Null(ReleaseChecker.Parse(json.RootElement, new(0, 6, 1), target).Release);
     }
 
+    [Theory]
+    [InlineData("travel.2", "recovery.1")]
+    [InlineData("recovery.1", null)]
+    public void SameBaseDifferentNamesUsePublicationTime(string installed, string? expected)
+    {
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(new[] {
+            Release("0.7.7-recovery.1", true, prerelease: true, publishedAt: "2026-12-29T10:00:00Z"),
+            Release("0.7.7-travel.2", true, prerelease: true, publishedAt: "2026-12-28T10:00:00Z"),
+            Release("0.7.7-z.1", true, checksum: false, prerelease: true, publishedAt: "2026-12-30T10:00:00Z")
+        }));
+        Assert.True(ReleaseVersion.TryParse("0.7.7-" + installed, out var current));
+        Assert.Equal(expected is null ? null : "0.7.7-" + expected,
+            ReleaseChecker.ParseReleases(json.RootElement, current, ReleaseTarget.AndroidArm64, false).Release?.VersionLabel);
+        Assert.Null(ReleaseChecker.ParseReleases(json.RootElement, current, ReleaseTarget.AndroidArm64, true).Release);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MissingCurrentPublicationDoesNotOfferCrossNameRollback(bool includeCurrent)
+    {
+        var entries = new List<object> { Release("0.7.7-travel.2", true, prerelease: true, publishedAt: "2026-12-28T10:00:00Z") };
+        if (includeCurrent) entries.Add(Release("0.7.7-update.1", true, prerelease: true));
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(entries));
+        Assert.True(ReleaseVersion.TryParse("0.7.7-update.1", out var current));
+        Assert.Null(ReleaseChecker.ParseReleases(json.RootElement, current, ReleaseTarget.AndroidArm64, false).Release);
+    }
+
+    [Theory]
+    [InlineData("2026-12-27T10:00:00Z", null)]
+    [InlineData("2026-12-30T10:00:00Z", "0.7.7")]
+    [InlineData(null, null)]
+    public void SameBaseStableRequiresPublicationLaterThanInstalledPrerelease(string? stableDate, string? expected)
+    {
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(new[] {
+            Release("0.7.7-travel.2", true, prerelease: true, publishedAt: "2026-12-28T10:00:00Z"),
+            Release("0.7.7", true, publishedAt: stableDate)
+        }));
+        Assert.True(ReleaseVersion.TryParse("0.7.7-travel.2", out var current));
+        Assert.Equal(expected, ReleaseChecker.ParseReleases(json.RootElement, current, ReleaseTarget.AndroidArm64, true).Release?.VersionLabel);
+        Assert.Equal(expected, ReleaseChecker.ParseReleases(json.RootElement, current, ReleaseTarget.AndroidArm64, false).Release?.VersionLabel);
+    }
+
+    [Theory]
+    [InlineData("recovery.1", "0.7.7-update.1")]
+    [InlineData("update.1", null)]
+    public void ActualUpgradeSequenceNeverReoffersTravel(string currentLabel, string? expected)
+    {
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(new[] {
+            Release("0.7.7-travel.2", true, prerelease: true, publishedAt: "2026-12-28T10:00:00Z"),
+            Release("0.7.7-update.1", true, prerelease: true, publishedAt: "2026-12-30T10:00:00Z"),
+            Release("0.7.7-recovery.1", true, prerelease: true, publishedAt: "2026-12-29T10:00:00Z")
+        }));
+        Assert.True(ReleaseVersion.TryParse("0.7.7-" + currentLabel, out var current));
+        Assert.Equal(expected, ReleaseChecker.ParseReleases(json.RootElement, current, ReleaseTarget.AndroidArm64, false).Release?.VersionLabel);
+    }
+
+    [Fact]
+    public async Task CurrentMetadataOnLaterPageAndIncompleteAssetsDoNotHideUpdate()
+    {
+        var first = Enumerable.Repeat(Release("0.6.1", true), 98).Append(
+            Release("0.7.7-recovery.1", true, prerelease: true, publishedAt: "2026-12-29T10:00:00Z")).Append(
+            Release("0.7.7-update.1", false, prerelease: true, publishedAt: "2026-12-30T10:00:00Z")).ToArray();
+        var second = new[] { Release("0.7.7-travel.2", false, checksum: false, prerelease: true, publishedAt: "2026-12-28T10:00:00Z") };
+        using var client = new HttpClient(new PagedHandler(first, second));
+        Assert.True(ReleaseVersion.TryParse("0.7.7-travel.2", out var current));
+        var result = await ReleaseChecker.CheckPublishedAsync(client, current.Label, current, ReleaseTarget.AndroidArm64, false, default);
+        Assert.Equal("0.7.7-recovery.1", result.Release?.VersionLabel);
+    }
+
+    [Fact]
+    public void HigherBaseWinsRegardlessOfPublicationDatesAndStableChannel()
+    {
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(new[] {
+            Release("0.7.7-update.1", true, prerelease: true, publishedAt: "2026-12-30T10:00:00Z"),
+            Release("0.7.8", true, publishedAt: "2026-12-27T10:00:00Z"),
+            Release("0.7.9-test.1", true, prerelease: true, publishedAt: "2026-12-26T10:00:00Z")
+        }));
+        Assert.True(ReleaseVersion.TryParse("0.7.7-update.1", out var current));
+        Assert.Equal("0.7.8", ReleaseChecker.ParseReleases(json.RootElement, current, ReleaseTarget.AndroidArm64, true).Release?.VersionLabel);
+        Assert.Equal("0.7.9-test.1", ReleaseChecker.ParseReleases(json.RootElement, current, ReleaseTarget.AndroidArm64, false).Release?.VersionLabel);
+    }
+
+    [Fact]
+    public void AmbiguousUndatedCrossSeriesDoesNotChooseByNameOrPageOrder()
+    {
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(new[] {
+            Release("0.7.8-update.1", true, prerelease: true, publishedAt: "2026-12-29T10:00:00Z"),
+            Release("0.7.8-travel.5", true, prerelease: true)
+        }));
+        Assert.True(ReleaseVersion.TryParse("0.7.7-update.1", out var current));
+        Assert.Null(ReleaseChecker.ParseReleases(json.RootElement, current, ReleaseTarget.AndroidArm64, false).Release);
+    }
+
+    private sealed class PagedHandler(object[] first, object[] second) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var page = request.RequestUri!.Query.EndsWith("page=1") ? first : second;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(page)) });
+        }
+    }
+
     private static object CombinedRelease513(string? missingChecksum = null)
     {
         const string version = "0.5.13";
@@ -119,12 +222,12 @@ public sealed class ReleaseCheckerTests
         Assert.NotNull(ReleaseChecker.Parse(json.RootElement, new(0, 5, 12), !android).Release);
     }
 
-    private static object Release(string version, bool android, bool checksum = true, bool draft = false, bool prerelease = false)
+    private static object Release(string version, bool android, bool checksum = true, bool draft = false, bool prerelease = false, string? publishedAt = null)
     {
         var name = android ? $"Di-Tunnel-{version}-arm64.apk" : $"Di-Tunnel-{version}-Setup-x64.exe";
         var assets = new List<object> { new { name, browser_download_url = $"https://github.com/Divinty5/ditunnel/releases/download/v{version}/{name}" } };
         if (checksum) assets.Add(new { name = name + ".sha256", browser_download_url = $"https://github.com/Divinty5/ditunnel/releases/download/v{version}/{name}.sha256" });
-        return new { tag_name = "v" + version, assets, draft, prerelease };
+        return new { tag_name = "v" + version, assets, draft, prerelease, published_at = publishedAt, created_at = "2026-01-01T00:00:00Z" };
     }
 
     [Fact]

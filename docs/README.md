@@ -42,6 +42,8 @@
 
 ## История
 
+- [Предварительный выпуск 0.7.7-update.1](release-0.7.7-update.1.md).
+
 - [Android 0.7.3](release-0.7.3-android.md), [портирование настольных систем 0.7.3](desktop-0.7.3-porting.md).
 - [Windows KS 0.7.6-ks.1](release-0.7.6-ks.1-windows.md), [Android 0.7.2](release-0.7.2-android.md), [Android 0.6.19](release-0.6.19-android.md).
 - [Android 0.6.20](release-0.6.20-android.md), [Android 0.6.5](release-0.6.5-android.md), [Android 0.6.6](release-0.6.6-android.md), [Windows 0.6.8 / Android и Linux 0.6.7](release-0.6.8-windows-0.6.7-mobile-linux.md), [Windows 0.6.7](windows-0.6.7-test.md).

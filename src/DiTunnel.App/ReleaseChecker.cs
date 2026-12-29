@@ -28,27 +28,34 @@ public static class ReleaseChecker
             var appVersion = UserSettings.Version;
             if (!ReleaseVersion.TryParse(appVersion.Split('+', 2)[0], out var currentVersion))
                 return new("Не удалось определить версию релиза.");
-            AppRelease? latest = null;
-            // A platform's latest installer can be on a later page when only the other platform ships.
-            // Search the published releases instead of GitHub's one global latest marker.
-            for (var page = 1; ; page++)
-            {
-                using var request = new HttpRequestMessage(HttpMethod.Get, $"{ReleasesApi}?per_page=100&page={page}");
-                request.Headers.UserAgent.ParseAdd("DiTunnel/" + appVersion);
-                using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-                if (response.StatusCode == HttpStatusCode.NotFound) return new("Опубликованных релизов пока нет.");
-                response.EnsureSuccessStatusCode();
-                await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
-                using var json = await JsonDocument.ParseAsync(stream, cancellationToken: deadline.Token);
-                var result = ParseReleases(json.RootElement, currentVersion, App.Platform.ReleaseTarget, onlyStable);
-                if (result.Release is { } candidate && (latest is null || candidate.ParsedVersion.CompareTo(latest.ParsedVersion) > 0)) latest = candidate;
-                if (json.RootElement.GetArrayLength() < 100) break;
-            }
-            return latest is null ? new("Установлена актуальная версия.") : Available(latest);
+            return await CheckPublishedAsync(Client, appVersion, currentVersion, App.Platform.ReleaseTarget, onlyStable, deadline.Token);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { return new("Не удалось проверить обновления. Попробуйте позже."); }
     }
+
+    internal static async Task<ReleaseCheckResult> CheckPublishedAsync(HttpClient client, string appVersion,
+        ReleaseVersion currentVersion, ReleaseTarget target, bool onlyStable, CancellationToken token)
+    {
+        var entries = new List<PublishedRelease>();
+        // Current tag metadata can be on a later page. Collect metadata even for
+        // releases without this platform's assets before selecting a candidate.
+        for (var page = 1; ; page++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{ReleasesApi}?per_page=100&page={page}");
+            request.Headers.UserAgent.ParseAdd("DiTunnel/" + appVersion);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            if (response.StatusCode == HttpStatusCode.NotFound && page == 1) return new("Опубликованных релизов пока нет.");
+            response.EnsureSuccessStatusCode();
+            await using var stream = await response.Content.ReadAsStreamAsync(token);
+            using var json = await JsonDocument.ParseAsync(stream, cancellationToken: token);
+            ReadPage(json.RootElement, target, entries);
+            if (json.RootElement.GetArrayLength() < 100) break;
+        }
+        return SelectUpdate(entries, currentVersion, onlyStable);
+    }
+
+    private sealed record PublishedRelease(ReleaseVersion Version, DateTimeOffset? PublishedAt, bool Prerelease, AppRelease? Package);
 
     public static ReleaseCheckResult Parse(JsonElement release, Version currentVersion, bool android = false)
         => Parse(release, currentVersion, android ? ReleaseTarget.AndroidArm64 : ReleaseTarget.WindowsX64);
@@ -58,13 +65,19 @@ public static class ReleaseChecker
 
     internal static ReleaseCheckResult Parse(JsonElement release, ReleaseVersion currentVersion, ReleaseTarget target, bool onlyStable)
     {
-        if (release.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True
-            || onlyStable && release.TryGetProperty("prerelease", out var prerelease) && prerelease.ValueKind == JsonValueKind.True)
-            return new("Установлена актуальная версия.");
+        var entry = ReadPublished(release, target);
+        return entry is null ? new("Установлена актуальная версия.") : SelectUpdate([entry], currentVersion, onlyStable);
+    }
+
+    private static PublishedRelease? ReadPublished(JsonElement release, ReleaseTarget target)
+    {
+        if (release.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True) return null;
         var tag = release.TryGetProperty("tag_name", out var tagElement) ? tagElement.GetString() ?? "" : "";
-        if (!ReleaseVersion.TryParse(tag.TrimStart('v', 'V'), out var remote)) return new("Не удалось определить версию релиза.");
-        if ((onlyStable && remote.Prerelease is not null) || remote.CompareTo(currentVersion) <= 0)
-            return new("Установлена актуальная версия.");
+        if (!ReleaseVersion.TryParse(tag.TrimStart('v', 'V'), out var remote)) return null;
+        var prerelease = remote.Prerelease is not null ||
+            release.TryGetProperty("prerelease", out var flag) && flag.ValueKind == JsonValueKind.True;
+        DateTimeOffset? publishedAt = release.TryGetProperty("published_at", out var published) &&
+            published.ValueKind == JsonValueKind.String && published.TryGetDateTimeOffset(out var timestamp) ? timestamp : null;
 
         var pageUrl = release.TryGetProperty("html_url", out var pageElement) ? pageElement.GetString() : null;
         pageUrl = Uri.TryCreate(pageUrl, UriKind.Absolute, out var pageUri) && pageUri.Scheme == Uri.UriSchemeHttps
@@ -93,9 +106,8 @@ public static class ReleaseChecker
             }
         }
         // Missing platform assets must never trigger an update dialog (including partially uploaded releases).
-        return installerUrl is null || checksumUrl is null
-            ? new("Установлена актуальная версия.")
-            : Available(new(remote.Number, pageUrl, installerUrl, checksumUrl, remote.Prerelease));
+        return new(remote, publishedAt, prerelease, installerUrl is null || checksumUrl is null
+            ? null : new(remote.Number, pageUrl, installerUrl, checksumUrl, remote.Prerelease));
     }
 
     public static ReleaseCheckResult ParseReleases(JsonElement releases, Version currentVersion, bool android = false)
@@ -106,12 +118,59 @@ public static class ReleaseChecker
 
     internal static ReleaseCheckResult ParseReleases(JsonElement releases, ReleaseVersion currentVersion, ReleaseTarget target, bool onlyStable)
     {
+        var entries = new List<PublishedRelease>();
+        ReadPage(releases, target, entries);
+        return SelectUpdate(entries, currentVersion, onlyStable);
+    }
+
+    private static void ReadPage(JsonElement releases, ReleaseTarget target, List<PublishedRelease> entries)
+    {
         if (releases.ValueKind != JsonValueKind.Array) throw new FormatException("Ожидался список релизов.");
-        AppRelease? latest = null;
         foreach (var release in releases.EnumerateArray())
-            if (Parse(release, currentVersion, target, onlyStable).Release is { } candidate
-                && (latest is null || candidate.ParsedVersion.CompareTo(latest.ParsedVersion) > 0)) latest = candidate;
-        return latest is null ? new("Установлена актуальная версия.") : Available(latest);
+            if (ReadPublished(release, target) is { } entry) entries.Add(entry);
+    }
+
+    private static ReleaseCheckResult SelectUpdate(List<PublishedRelease> entries, ReleaseVersion currentVersion, bool onlyStable)
+    {
+        var current = entries.FirstOrDefault(e => e.Version.Label == currentVersion.Label);
+        var candidates = entries.Where(e => e.Package is not null && (!onlyStable || !e.Prerelease) &&
+            IsNewer(e, currentVersion, current?.PublishedAt)).ToList();
+        if (candidates.Count == 0) return new("Установлена актуальная версия.");
+        var highestBase = candidates.Max(e => e.Version.Number)!;
+        candidates.RemoveAll(e => e.Version.Number != highestBase);
+        // Same-series numeric order remains authoritative. Across names, use
+        // published_at only; an undated release cannot supersede a dated one.
+        var maximal = candidates.Where(e => !candidates.Any(other => !ReferenceEquals(e, other) &&
+            IsNewer(other, e.Version, e.PublishedAt))).ToList();
+        var latest = maximal.OrderByDescending(e => e.PublishedAt.HasValue).ThenByDescending(e => e.PublishedAt).FirstOrDefault();
+        if (latest is null) return new("Установлена актуальная версия.");
+        // If neither chronology nor same-series ordering establishes a unique
+        // latest build, do not choose a name lexicographically or by API order.
+        if (maximal.Any(e => e.Version.Label != latest.Version.Label))
+            return new("Не удалось определить порядок предварительных релизов.");
+        return Available(latest.Package!);
+    }
+
+    private static bool IsNewer(PublishedRelease candidate, ReleaseVersion current, DateTimeOffset? currentPublished)
+    {
+        var remote = candidate.Version;
+        var comparison = remote.Number.CompareTo(current.Number);
+        if (comparison != 0) return comparison > 0;
+        if (remote.Label == current.Label) return false;
+        if (remote.Prerelease is null)
+            return current.Prerelease is not null && candidate.PublishedAt is { } stablePublished &&
+                currentPublished is { } prePublished && stablePublished > prePublished;
+        if (current.Prerelease is null)
+            return candidate.PublishedAt is { } published && currentPublished is { } baseline ? published > baseline : candidate.PublishedAt is null && currentPublished is null;
+        // Preserve numeric suffix order for an unchanged prerelease series, even
+        // for older API records with no timestamps. Never infer cross-name order.
+        var left = remote.Prerelease.Split('.');
+        var right = current.Prerelease.Split('.');
+        if (left.Length == right.Length && left.Length > 1 &&
+            left[..^1].SequenceEqual(right[..^1], StringComparer.Ordinal) &&
+            left[^1].All(char.IsAsciiDigit) && right[^1].All(char.IsAsciiDigit))
+            return remote.CompareTo(current) > 0 && !(candidate.PublishedAt is { } date && currentPublished is { } old && date <= old);
+        return candidate.PublishedAt is { } next && currentPublished is { } previous && next > previous;
     }
 
     private static ReleaseCheckResult Available(AppRelease release) =>
