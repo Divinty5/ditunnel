@@ -136,4 +136,39 @@ public sealed class AppExitHistoryTests
         Assert.Contains("Причина завершения: ResourceLimit", report);
         Assert.DoesNotContain("Фоновых завершений интерфейса", report);
     }
+    [Fact]
+    public void NeighboringMatchingNativeExitsCollapseOnlyForSameKnownLifetime()
+    {
+        var run = new AppRunDiagnostics(13, Now.AddMinutes(-1).ToUnixTimeMilliseconds(), "test", []);
+        var native = new NativeCrashDiagnostics("Available", 11, 1, Frames: [new("libmonodroid.so", 0x1234, "abcdef")]);
+        var first = new AppExitDiagnostics("Android", "test", Now.AddSeconds(-1), 5, ProcessId: 13,
+            Status: 0, PssKiB: 50000, NativeCrash: native);
+        var second = first with { Timestamp = Now, Status = 11, PssKiB = null };
+        var merged = Assert.Single(AppExitHistory.Merge([new(first, run)], [new(second, run)], Now));
+        Assert.Equal(11, merged.Exit.Status);
+        Assert.Equal(50000, merged.Exit.PssKiB);
+        Assert.Equal(2, AppExitHistory.Merge([new(first, run)], [new(second, run with { StartedAt = run.StartedAt + 1 })], Now).Length);
+        Assert.Equal(2, AppExitHistory.Merge([new(first, run)], [new(second, null)], Now).Length);
+        Assert.Equal(2, AppExitHistory.Merge([new(first, run)], [new(second with { ProcessId = 14 }, run)], Now).Length);
+        Assert.Equal(2, AppExitHistory.Merge([new(first, run)], [new(second with { NativeCrash = native with { Frames = [new("libfoo.so", 1, "ab")] } }, run)], Now).Length);
+        Assert.Equal(2, AppExitHistory.Merge([new(first with { Timestamp = Now.AddSeconds(-4) }, run)], [new(second, run)], Now).Length);
+    }
+
+    [Fact]
+    public void SeparateMemorySamplesArePreservedInReportAndLegacySamplesStillLoad()
+    {
+        var sample = new AppMemorySnapshot(8000, 2000, 100, false, 70, 120000, 340000, 3,
+            VpnPssKiB: 180000, HelperPssKiB: 40000, SampledProcessCount: 3);
+        var previous = sample with { VpnPssKiB = 200000 };
+        var run = new AppRunDiagnostics(1, Now.AddMinutes(-1).ToUnixTimeMilliseconds(), "test",
+            [new(Now.AddSeconds(-5), AppDiagnosticEventKind.MemorySample, Memory: previous),
+             new(Now, AppDiagnosticEventKind.MemorySample, Memory: sample)]);
+        var encoded = AppExitHistory.SerializeBounded(new(1, run, []), Now);
+        var restored = JsonSerializer.Deserialize(encoded, DiTunnelJsonContext.Default.AppExitHistoryState)!;
+        Assert.Equal(180000, restored.CurrentRun!.Events.Last().Memory!.VpnPssKiB);
+        var report = AppExitHistory.Format("test", "synthetic", [], restored.CurrentRun, Now);
+        Assert.Contains("VPN", report);
+        Assert.Contains("UI", report);
+        Assert.Null(AppExitHistory.Clean(new AppMemorySnapshot(8000, 2000, 100, false, 70)).VpnPssKiB);
+    }
 }

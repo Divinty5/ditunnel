@@ -7,6 +7,7 @@ internal sealed class AndroidXraySession(LibXrayInvocation runtime, Action reset
     private bool dnsAttempted;
     private bool runAttempted;
     internal bool? StopSucceeded { get; private set; }
+    internal bool CleanupSucceeded { get; private set; } = true;
 
     internal async Task StartAsync(Action configureDns, string configuration, CancellationToken token)
     {
@@ -41,7 +42,8 @@ internal sealed class AndroidXraySession(LibXrayInvocation runtime, Action reset
         {
             if (runAttempted)
                 try { StopSucceeded = runtime.Stop(); } catch { StopSucceeded = false; }
-            try { resetDns(); } catch { }
+            try { resetDns(); } catch { CleanupSucceeded = false; }
+            if (StopSucceeded == false) CleanupSucceeded = false;
         }).ConfigureAwait(false);
     }
 }

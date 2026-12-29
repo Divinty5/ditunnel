@@ -504,9 +504,12 @@ public sealed class ConnectionInteractionTests
     {
         var engine = new Engine { HasNetworkJourneyDiagnostics = true };
         var vm = new MainViewModel(engine, new Store()) { Notice = "VPN отключён." };
-        Assert.True(vm.HasConnectionError);
+        Assert.False(vm.HasConnectionError);
+        Assert.True(vm.HasNetworkJourneyDiagnostics);
         Assert.Equal(0, engine.JourneyReads);
-        Assert.Contains("Сетевой журнал Android", vm.DiagnosticText);
+        Assert.DoesNotContain("Сетевой журнал Android", vm.DiagnosticText);
+        Assert.Equal(0, engine.JourneyReads);
+        Assert.Contains("Сетевой журнал Android", vm.NetworkJourneyDiagnosticText);
         Assert.Equal(1, engine.JourneyReads);
         Assert.Equal("VPN отключён.", vm.DisplayNotice);
     }

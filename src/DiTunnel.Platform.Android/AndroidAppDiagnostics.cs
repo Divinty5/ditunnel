@@ -54,24 +54,31 @@ public static class AndroidAppDiagnostics
             using var memory = new ActivityManager.MemoryInfo();
             manager.GetMemoryInfo(memory);
             long main = 0, total = 0;
+            long? vpn = null, helpers = null;
             var count = 0;
+            var sampled = 0;
             var entries = manager.RunningAppProcesses;
             if (entries is not null)
             {
                 try
                 {
-                    var own = entries.Where(item => IsOwnProcess(item.ProcessName, context.PackageName)).Take(12).Select(item => item.Pid).ToArray();
-                    var samples = own.Length > 0 ? manager.GetProcessMemoryInfo(own) : null;
+                    var own = entries.Where(item => IsOwnProcess(item.ProcessName, context.PackageName)).Take(12)
+                        .Select(item => (item.Pid, Role: Role(item.ProcessName, context.PackageName))).ToArray();
+                    count = own.Length;
+                    var samples = own.Length > 0 ? manager.GetProcessMemoryInfo(own.Select(item => item.Pid).ToArray()) : null;
                     if (samples is not null)
                     {
                         try
                         {
-                            count = own.Length;
                             for (var index = 0; index < Math.Min(own.Length, samples.Length); index++)
                             {
                                 var pss = samples[index].TotalPss;
+                                if (pss <= 0) continue;
+                                sampled++;
                                 total += pss;
-                                if (own[index] == global::Android.OS.Process.MyPid()) main = pss;
+                                if (own[index].Role == "Main") main = pss;
+                                else if (own[index].Role is "Vpn" or "Awg") vpn = (vpn ?? 0) + pss;
+                                else helpers = (helpers ?? 0) + pss;
                             }
                         }
                         finally { foreach (var sample in samples) sample.Dispose(); }
@@ -80,7 +87,7 @@ public static class AndroidAppDiagnostics
                 finally { foreach (var entry in entries) entry.Dispose(); }
             }
             return AppExitHistory.Clean(new(memory.TotalMem >> 20, memory.AvailMem >> 20, memory.Threshold >> 20,
-                memory.LowMemory, GC.GetTotalMemory(false) >> 20, main, total, count));
+                memory.LowMemory, GC.GetTotalMemory(false) >> 20, main, total, count, VpnPssKiB: vpn, HelperPssKiB: helpers, SampledProcessCount: sampled));
         }
         catch { return null; }
     }

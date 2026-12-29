@@ -308,6 +308,25 @@ internal static class SettingsPage
                     catch { status.Text = L.T("Не удалось скопировать отчёт."); }
                 }));
             }
+            if (vm.HasNetworkJourneyDiagnostics)
+            {
+                if (App.ReadPreviousExitReport is null) BeginSection("Диагностика");
+                async Task CopyNetworkJournal(bool full)
+                {
+                    try
+                    {
+                        var report = full ? vm.FullNetworkJourneyDiagnosticText : vm.NetworkJourneyDiagnosticText;
+                        if (string.IsNullOrWhiteSpace(report)) { status.Text = L.T("Сетевой журнал недоступен."); return; }
+                        var clipboard = TopLevel.GetTopLevel(owner)?.Clipboard;
+                        if (clipboard is null || !await DiagnosticClipboard.CopyAsync(clipboard, L.T(report)))
+                        { status.Text = L.T("Не удалось скопировать отчёт."); return; }
+                        status.Text = L.T("Сетевой журнал скопирован.");
+                    }
+                    catch { status.Text = L.T("Не удалось скопировать отчёт."); }
+                }
+                panel.Children.Add(AsyncButton("⧉ Сетевой журнал", () => CopyNetworkJournal(false)));
+                panel.Children.Add(AsyncButton("⧉ Полный сетевой журнал", () => CopyNetworkJournal(true)));
+            }
             var export = Button("Выгрузить журналы…", async () =>
             {
                 try

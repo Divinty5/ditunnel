@@ -76,4 +76,21 @@ public sealed class NetworkJourneyJournalTests
         await j.FlushAsync();
         Assert.Contains("Mobile", j.Report());
     }
+    [Fact]
+    public async Task CompactReportShowsOnlyLatest48WithoutDiscardingFullJournal()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".journey");
+        try
+        {
+            var j = new NetworkJourneyJournal(path);
+            for (int i = 0; i < 80; i++) j.Observe(i + 1000, Mobile);
+            await j.FlushAsync();
+            var compact = j.Report(maximumReportEntries: 48);
+            var full = j.Report();
+            Assert.Equal(48, compact.Split('\n').Count(line => line.Contains(" | UI | ")));
+            Assert.True(full.Split('\n').Count(line => line.Contains(" | UI | ")) > 48);
+            Assert.Contains("48", compact);
+        }
+        finally { File.Delete(path); }
+    }
 }

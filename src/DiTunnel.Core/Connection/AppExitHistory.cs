@@ -4,7 +4,7 @@ using System.Text;
 namespace DiTunnel.Core.Connection;
 
 public enum AppDiagnosticEventKind { Started, MemorySample, MemoryWarning, UiVisible, UiHidden, ProbeBatchStarted, ProbeBatchFinished, ProbeStarted, ProbeFinished, VpnStateChanged, ManagedExceptionObserved, WorkerExited, UiHangDetected, UiHangRecovered }
-public sealed record AppMemorySnapshot(long TotalMiB, long AvailableMiB, long ThresholdMiB, bool LowMemory, long ManagedMiB, long MainPssKiB = 0, long AppPssKiB = 0, int ProcessCount = 0, long ResidentMiB = 0);
+public sealed record AppMemorySnapshot(long TotalMiB, long AvailableMiB, long ThresholdMiB, bool LowMemory, long ManagedMiB, long MainPssKiB = 0, long AppPssKiB = 0, int ProcessCount = 0, long ResidentMiB = 0, long? VpnPssKiB = null, long? HelperPssKiB = null, int? SampledProcessCount = null);
 public sealed record AppDiagnosticEvent(DateTimeOffset Timestamp, AppDiagnosticEventKind Kind, string Code = "", int Count = 0, int Running = 0, int Limit = 0, AppMemorySnapshot? Memory = null, string Stage = "", long DurationMilliseconds = 0, string? ExceptionType = null);
 public sealed record AppRunDiagnostics(int Pid, long StartedAt, string Version, AppDiagnosticEvent[] Events, bool Terminating = false, string? ExceptionType = null, string[]? Frames = null);
 public sealed record AppExitHistoryEntry(AppExitDiagnostics Exit, AppRunDiagnostics? Run = null);
@@ -45,7 +45,10 @@ public static class AppExitHistory
 
     public static AppMemorySnapshot Clean(AppMemorySnapshot memory) => new(
         Math.Clamp(memory.TotalMiB, 0, 1048576), Math.Clamp(memory.AvailableMiB, 0, 1048576), Math.Clamp(memory.ThresholdMiB, 0, 1048576),
-        memory.LowMemory, Math.Clamp(memory.ManagedMiB, 0, 1048576), Math.Clamp(memory.MainPssKiB, 0, 1L << 40), Math.Clamp(memory.AppPssKiB, 0, 1L << 40), Math.Clamp(memory.ProcessCount, 0, 16), Math.Clamp(memory.ResidentMiB, 0, 1048576));
+        memory.LowMemory, Math.Clamp(memory.ManagedMiB, 0, 1048576), Math.Clamp(memory.MainPssKiB, 0, 1L << 40), Math.Clamp(memory.AppPssKiB, 0, 1L << 40), Math.Clamp(memory.ProcessCount, 0, 16), Math.Clamp(memory.ResidentMiB, 0, 1048576),
+        memory.VpnPssKiB is { } vpn ? Math.Clamp(vpn, 0, 1L << 40) : null,
+        memory.HelperPssKiB is { } helper ? Math.Clamp(helper, 0, 1L << 40) : null,
+        memory.SampledProcessCount is { } sampled ? Math.Clamp(sampled, 0, 16) : null);
 
     public static AppRunDiagnostics Clean(AppRunDiagnostics run, DateTimeOffset now) => run with
     {
@@ -71,7 +74,7 @@ public static class AppExitHistory
     public static AppRunDiagnostics Append(AppRunDiagnostics run, AppDiagnosticEvent item) => Clean(run with { Events = [.. run.Events.TakeLast(MaximumEvents - 1), item] }, item.Timestamp);
 
     public static AppExitHistoryEntry[] Merge(IEnumerable<AppExitHistoryEntry> existing, IEnumerable<AppExitHistoryEntry> incoming, DateTimeOffset now) =>
-        existing.Concat(incoming).Where(e => e.Exit.Timestamp >= now - Retention && e.Exit.Timestamp <= now.AddMinutes(1))
+        DeduplicateNative(existing.Concat(incoming).Where(e => e.Exit.Timestamp >= now - Retention && e.Exit.Timestamp <= now.AddMinutes(1))
             .GroupBy(e => (e.Exit.ProcessRole, e.Exit.ProcessId, e.Exit.Timestamp))
             .Select(group =>
             {
@@ -88,7 +91,41 @@ public static class AppExitHistory
                     SystemDetail = latest.Exit.SystemDetail is { } detail && IsDetail(detail) ? detail : null
                 };
                 return new AppExitHistoryEntry(exit, run is null ? null : Clean(run, now));
-            }).OrderByDescending(e => e.Exit.Timestamp).Take(MaximumExits).ToArray();
+            })).OrderByDescending(e => e.Exit.Timestamp).Take(MaximumExits).ToArray();
+
+    // Android can report the same native exit twice with slightly different timestamps and status.
+    // Collapse only matching, symbolized crashes from the same known process lifetime.
+    private static IEnumerable<AppExitHistoryEntry> DeduplicateNative(IEnumerable<AppExitHistoryEntry> entries)
+    {
+        var retained = new List<AppExitHistoryEntry>();
+        foreach (var item in entries.OrderBy(e => e.Exit.Timestamp))
+        {
+            var match = retained.FindLastIndex(prior => SameNativeExit(prior, item));
+            if (match < 0) { retained.Add(item); continue; }
+            var earlier = retained[match];
+            var latest = item.Exit;
+            retained[match] = new(latest with
+            {
+                Status = latest.Status is > 0 ? latest.Status : earlier.Exit.Status,
+                PssKiB = latest.PssKiB is > 0 ? latest.PssKiB : earlier.Exit.PssKiB,
+                RssKiB = latest.RssKiB is > 0 ? latest.RssKiB : earlier.Exit.RssKiB,
+                SystemDetail = latest.SystemDetail is null or "Unavailable" ? earlier.Exit.SystemDetail : latest.SystemDetail
+            }, item.Run ?? earlier.Run);
+        }
+        return retained;
+    }
+
+    private static bool SameNativeExit(AppExitHistoryEntry first, AppExitHistoryEntry second)
+    {
+        var a = first.Exit; var b = second.Exit;
+        return a.Platform == "Android" && b.Platform == "Android" && a.ReasonCode == 5 && b.ReasonCode == 5
+            && a.ProcessId is > 0 && a.ProcessId == b.ProcessId && a.ProcessRole == b.ProcessRole
+            && first.Run is { } run && second.Run?.StartedAt == run.StartedAt
+            && (b.Timestamp - a.Timestamp).Duration() <= TimeSpan.FromSeconds(2)
+            && a.NativeCrash is { Availability: "Available", Frames: { Length: > 0 } af } an
+            && b.NativeCrash is { Availability: "Available", Frames: { Length: > 0 } bf } bn
+            && an.Signal == bn.Signal && an.SignalCode == bn.SignalCode && af.SequenceEqual(bf);
+    }
 
     public static AppRunDiagnostics? MatchRun(IEnumerable<AppRunDiagnostics> runs, int pid, long timestamp) =>
         runs.Where(run => run.Pid == pid && run.StartedAt <= timestamp).OrderByDescending(run => run.StartedAt).FirstOrDefault();
@@ -149,6 +186,14 @@ public static class AppExitHistory
             text.AppendLine(memory.TotalMiB > 0
                 ? $"Память МиБ: доступно={memory.AvailableMiB}; managed={memory.ManagedMiB}; PSS приложения={memory.AppPssKiB / 1024}; low={memory.LowMemory}"
                 : $"Память МиБ: managed={memory.ManagedMiB}; RSS={memory.ResidentMiB}");
+            if (memory.TotalMiB > 0 && memory.SampledProcessCount is { } sampled)
+            {
+                static string Pss(long? kib) => kib is { } value ? (value / 1024).ToString(CultureInfo.InvariantCulture) : "н/д";
+                text.AppendLine($"PSS по процессам (МиБ): UI={Pss(memory.MainPssKiB > 0 ? memory.MainPssKiB : null)}; VPN={Pss(memory.VpnPssKiB)}; helpers={Pss(memory.HelperPssKiB)}; samples={sampled}/{memory.ProcessCount}");
+                var measured = run.Events.Select(e => e.Memory).OfType<AppMemorySnapshot>().Where(m => m.SampledProcessCount is > 0).ToArray();
+                if (measured.Length > 0)
+                    text.AppendLine($"Пиковый PSS за сохранённые снимки (МиБ): UI={Pss(measured.Where(m => m.MainPssKiB > 0).Select(m => (long?)m.MainPssKiB).Max())}; VPN={Pss(measured.Select(m => m.VpnPssKiB).Max())}");
+            }
             text.AppendLine($"Время снимка памяти: {AppExitDiagnostics.LocalTime(run.Events.Last(e => e.Memory is not null).Timestamp, zone)}");
         }
         var operation = run.Events.LastOrDefault(e => e.Kind is AppDiagnosticEventKind.ProbeStarted or AppDiagnosticEventKind.ProbeFinished or AppDiagnosticEventKind.ProbeBatchStarted or AppDiagnosticEventKind.ProbeBatchFinished or AppDiagnosticEventKind.VpnStateChanged);

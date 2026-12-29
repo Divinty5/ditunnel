@@ -35,6 +35,7 @@ public sealed class AndroidXraySessionTests
             session.StartAsync(() => events.Add("dns"), "{}", cancellation.Token));
         await session.DisposeAsync();
         Assert.True(session.StopSucceeded);
+        Assert.True(session.CleanupSucceeded);
         Assert.Equal(["dns", "runXray", "return", "stopXray", "reset"], events);
     }
 
@@ -68,6 +69,16 @@ public sealed class AndroidXraySessionTests
         await session.DisposeAsync();
         await session.DisposeAsync();
         Assert.False(session.StopSucceeded);
+        Assert.False(session.CleanupSucceeded);
         Assert.Equal(["dns", "runXray", "stopXray", "reset"], events);
+    }
+    [Fact]
+    public async Task FailedDnsResetRequiresProcessRetirement()
+    {
+        var session = new AndroidXraySession(Runtime(_ => Success), () => throw new IOException());
+        await session.StartAsync(() => { }, "{}", default);
+        await session.DisposeAsync();
+        Assert.True(session.StopSucceeded);
+        Assert.False(session.CleanupSucceeded);
     }
 }

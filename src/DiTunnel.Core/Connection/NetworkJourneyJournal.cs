@@ -181,7 +181,7 @@ public sealed class NetworkJourneyJournal
             .Distinct().OrderBy(x => x.When).TakeLast(MaximumEntries).ToArray();
 
     // Read only when the user explicitly copies the report, not on UI refresh.
-    public string Report(string? servicePath = null)
+    public string Report(string? servicePath = null, int maximumReportEntries = MaximumEntries * 2)
     {
         Entry[] snapshot;
         lock (gate) snapshot = recent.ToArray();
@@ -190,8 +190,10 @@ public sealed class NetworkJourneyJournal
         var service = Prune(Read(servicePath), [], current).Select(x => (x, Source: "VPN"));
         var all = ui.Concat(service).OrderBy(x => x.x.When).ToArray();
         if (all.Length == 0) return "";
+        var displayed = all.TakeLast(Math.Clamp(maximumReportEntries, 1, MaximumEntries * 2)).ToArray();
         return $"Сетевой журнал Android · последние 72 ч · {all.Length} событий (до {MaximumEntries} на процесс)\n"
+            + (displayed.Length < all.Length ? $"Показаны последние {displayed.Length} событий.\n" : "")
             + "UI — наблюдения приложения; VPN — наблюдения службы, даже при закрытом интерфейсе. VALIDATED — системная проверка интернета, не проверка VPN.\n"
-            + string.Join("\n", all.Select(item => $"{item.x.When:yyyy-MM-dd HH:mm:ss zzz} | {item.Source} | {item.x.Message}"));
+            + string.Join("\n", displayed.Select(item => $"{item.x.When:yyyy-MM-dd HH:mm:ss zzz} | {item.Source} | {item.x.Message}"));
     }
 }

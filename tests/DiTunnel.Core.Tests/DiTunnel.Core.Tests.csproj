@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -36,6 +36,7 @@
     <Compile Include="../../src/DiTunnel.Platform.Android/AndroidAwgHandshakeRecovery.cs" Link="Platform/AndroidAwgHandshakeRecovery.cs" />
     <Compile Include="../../src/DiTunnel.Platform.Android/AndroidAwgProbeRetry.cs" Link="Platform/AndroidAwgProbeRetry.cs" />
     <Compile Include="../../src/DiTunnel.Platform.Android/AndroidSocketBindingTracker.cs" Link="Platform/AndroidSocketBindingTracker.cs" />
+    <Compile Include="../../src/DiTunnel.Platform.Android/AndroidXraySocketControllerState.cs" Link="Platform/AndroidXraySocketControllerState.cs" />
     <Compile Include="../../src/DiTunnel.Platform.Android/AndroidVpnStatePolicy.cs" Link="Platform/AndroidVpnStatePolicy.cs" />
     <AssemblyMetadata Include="WindowsVersion" Value="$(WindowsVersion)" />
     <AssemblyMetadata Include="AndroidVersion" Value="$(AndroidVersion)" />

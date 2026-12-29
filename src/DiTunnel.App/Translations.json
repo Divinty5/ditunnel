@@ -747,5 +747,12 @@
   "Важные ошибки за 3 дня: ": "Important errors over 3 days: ",
   "Контекст: ": "Context: ",
   "Причина завершения недоступна. Время — последнее известное событие.": "Exit cause unavailable. Time is the last known event.",
-  "Экспорт содержит отчёт об ошибках и события сети, без подписок, ключей и конфигураций.": "The export contains the error report and network events, without subscriptions, keys or configurations."
+  "Экспорт содержит отчёт об ошибках и события сети, без подписок, ключей и конфигураций.": "The export contains the error report and network events, without subscriptions, keys or configurations.",
+  "⧉ Сетевой журнал": "⧉ Network journal",
+  "⧉ Полный сетевой журнал": "⧉ Full network journal",
+  "Сетевой журнал недоступен.": "Network journal unavailable.",
+  "Сетевой журнал скопирован.": "Network journal copied.",
+  "Показаны последние ": "Showing the latest ",
+  "PSS по процессам (МиБ): ": "PSS by process (MiB): ",
+  "Пиковый PSS за сохранённые снимки (МиБ): ": "Peak PSS in retained samples (MiB): "
 }

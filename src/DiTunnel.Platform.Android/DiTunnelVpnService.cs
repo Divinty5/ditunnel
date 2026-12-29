@@ -34,9 +34,11 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
     public const string RecoveryNetworkExtra = "vpn_recovery_network";
     private const string NotificationChannelId = "ditunnel_vpn";
     private const int NotificationId = 1107;
-    private readonly SemaphoreSlim lifecycle = new(1, 1);
+    private static readonly SemaphoreSlim lifecycle = new(1, 1);
     private ParcelFileDescriptor? tunnel;
-    private XrayDialerController? dialerController;
+    private static readonly AndroidXraySocketControllerState SocketState = new();
+    private static readonly XrayDialerController SocketController = new();
+    private AndroidSocketBindingTracker? socketTracker;
     private AndroidXraySession? xraySession;
     private volatile bool xrayRunning;
     private volatile bool destroyed;
@@ -207,6 +209,14 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             starting.Token.ThrowIfCancellationRequested();
             var physicalNetwork = PhysicalNetwork()
                 ?? throw new InvalidOperationException("Нет доступной физической сети.");
+            // Claim the process-wide native callback before creating any new transport/TUN.
+            // Retain explicit socket protection and physical-network binding.
+            var networkHandle = physicalNetwork.NetworkHandle;
+            socketTracker = SocketState.Open(Protect,
+                descriptor => AndroidPhysicalNetwork.BindSocket(networkHandle, descriptor),
+                () => global::LibXray.LibXray.RegisterDialerController(SocketController),
+                () => global::LibXray.LibXray.RegisterListenerController(SocketController));
+            xrayStopped = null;
             Stage(VpnStartupStage.Profile);
             var isAmneziaWg = AmneziaWgProfileConverter.IsAmneziaWg(request.Profile);
             var profileConfiguration = isAmneziaWg
@@ -247,10 +257,6 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             physicalNetworkHandle = physicalNetwork.NetworkHandle;
             AndroidNetworkJourney.Bind(journey, this, physicalNetwork);
 
-            dialerController = new XrayDialerController(this, physicalNetwork.NetworkHandle);
-            global::LibXray.LibXray.RegisterDialerController(dialerController);
-            global::LibXray.LibXray.RegisterListenerController(dialerController);
-
             var xrayPolicy = PolicyForXray(request.SplitTunnelPolicy);
             var assetDirectory = request.BlockAds ? EnsureXrayAssets() : null;
             var configuration = CreateAndroidConfiguration(
@@ -259,7 +265,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             starting.Token.ThrowIfCancellationRequested();
             Stage(VpnStartupStage.Xray);
             xraySession = new AndroidXraySession(XrayRuntime, () => global::LibXray.LibXray.ResetDNS());
-            await xraySession.StartAsync(() => global::LibXray.LibXray.SetDNS(dialerController, "1.1.1.1:53"),
+            await xraySession.StartAsync(() => global::LibXray.LibXray.SetDNS(SocketController, "1.1.1.1:53"),
                 configuration, starting.Token);
             xrayRunning = true;
             starting.Token.ThrowIfCancellationRequested();
@@ -563,13 +569,23 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
     private async Task CloseTunnelAsync()
     {
         xrayRunning = false;
-        if (xraySession is not null)
+        var clean = true;
+        try
         {
-            await xraySession.DisposeAsync();
-            xrayStopped = xraySession.StopSucceeded;
+            if (xraySession is not null)
+            {
+                clean = false;
+                await xraySession.DisposeAsync();
+                xrayStopped = xraySession.StopSucceeded;
+                clean = xraySession.CleanupSucceeded;
+            }
         }
-        xraySession = null;
-        dialerController = null;
+        finally
+        {
+            xraySession = null;
+            if (socketTracker is { } tracker) SocketState.Close(tracker, clean);
+            socketTracker = null;
+        }
         var awg = amneziaRuntime;
         amneziaRuntime = null;
         try { if (awg is not null) await awg.DisposeAsync(); }
@@ -635,15 +651,13 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
     {
         public override void OnReceive(Context? context, Intent? intent)
         {
-            if (intent?.GetStringExtra(AndroidVpnServiceBridge.ExtraSocketRequest) is { } request && service.dialerController is { } controller)
-                AndroidVpnServiceBridge.PublishSocketDiagnostics(service, request, controller.Tracker.Snapshot());
+            if (intent?.GetStringExtra(AndroidVpnServiceBridge.ExtraSocketRequest) is { } request && service.socketTracker is { } tracker)
+                AndroidVpnServiceBridge.PublishSocketDiagnostics(service, request, tracker.Snapshot());
         }
     }
 
-    private sealed class XrayDialerController(DiTunnelVpnService service, long networkHandle) : Java.Lang.Object, global::LibXray.IDialerController
+    private sealed class XrayDialerController : Java.Lang.Object, global::LibXray.IDialerController
     {
-        internal AndroidSocketBindingTracker Tracker { get; } = new(service.Protect,
-            descriptor => AndroidPhysicalNetwork.BindSocket(networkHandle, descriptor));
-        public bool ProtectFd(long fileDescriptor) => Tracker.ProtectFd(fileDescriptor);
+        public bool ProtectFd(long fileDescriptor) => SocketState.ProtectFd(fileDescriptor);
     }
 }

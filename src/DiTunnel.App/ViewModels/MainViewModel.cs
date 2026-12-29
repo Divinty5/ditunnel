@@ -96,7 +96,7 @@ public sealed partial class MainViewModel : ViewModelBase
     public string CopyErrorText => "⧉";
     public bool HasConnectionError => ConnectionState == VpnConnectionState.Error && !string.IsNullOrWhiteSpace(Notice)
         || IsSubscriptionExhausted || noticeDiagnostics is not null || SelectedProbeDiagnostics is not null || Notice.Contains("Метод:", StringComparison.Ordinal)
-        || !string.IsNullOrEmpty(engine?.NetworkRecoveryReport) || engine?.HasNetworkJourneyDiagnostics == true;
+        || !string.IsNullOrEmpty(engine?.NetworkRecoveryReport);
     private ProbeDiagnostics? SelectedProbeDiagnostics =>
         SelectedProfile is { } server && probeHistory.Find(server.Profile) is { } snapshot
             ? snapshot.ConnectionResult?.Diagnostics ?? snapshot.Diagnostics : null;
@@ -106,8 +106,11 @@ public sealed partial class MainViewModel : ViewModelBase
         : !noticeDescribesOperation && ConnectionState != VpnConnectionState.Error &&
             !Notice.Contains("Метод:", StringComparison.Ordinal) && SelectedProbeDiagnostics is { } previous
                 ? $"{DiagnosticNotice}\n\nПоследняя проверка выбранного профиля:\n{previous.ToDisplayString()}" : DiagnosticNotice;
-    public string DiagnosticText => string.Join("\n\n", new[] { ConnectionDiagnosticText, engine?.NetworkRecoveryReport,
-        engine?.NetworkJourneyReport }.Where(text => !string.IsNullOrWhiteSpace(text)));
+    public string DiagnosticText => string.Join("\n\n", new[] { ConnectionDiagnosticText, engine?.NetworkRecoveryReport }
+        .Where(text => !string.IsNullOrWhiteSpace(text)));
+    public bool HasNetworkJourneyDiagnostics => engine?.HasNetworkJourneyDiagnostics == true;
+    public string NetworkJourneyDiagnosticText => engine?.NetworkJourneyReport ?? "";
+    public string FullNetworkJourneyDiagnosticText => engine?.FullNetworkJourneyReport ?? "";
     public string DisplayNotice => IsSubscriptionExhausted ? SubscriptionAccess.ExhaustedMessage : Notice.Split('\n', 2)[0];
     partial void OnNoticeChanged(string value)
     {
