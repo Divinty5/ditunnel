@@ -917,6 +917,24 @@ internal static class Program
             window.Show();
             shell.OpenSubscriptions(model);
             Layout();
+            // On resume Android replaces the subscriptions view while the
+            // host and its Back handler stay alive. Old views must not form
+            // a chain through the Back button of each replacement.
+            var oldLists = new List<WeakReference>();
+            for (var i = 0; i < 8; i++)
+            {
+                oldLists.Add(CaptureList(shell));
+                shell.RestoreSubscriptionsOnResume();
+                Layout();
+            }
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            var retained = oldLists.Count(reference => reference.IsAlive);
+            Console.WriteLine($"ANDROID_RESUME_RETAINED_LISTS {retained}/{oldLists.Count}");
+            // Rendering or focus can transiently retain the immediately prior tree.
+            Require(retained <= 1, "Repeated Android resume releases superseded subscription lists");
+
             var first = CheckActions(probing: false);
             var selected = model.Profiles[1];
             model.SelectedProfile = selected;
@@ -968,6 +986,10 @@ internal static class Program
             model.ShutdownAsync().GetAwaiter().GetResult();
         }
         Console.WriteLine("PASS_ANDROID_SUBSCRIPTION_ACTIONS_OPEN_REOPEN_RESUME_AND_PROBE_CANCEL");
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference CaptureList(ApplicationShell shell) =>
+            new(shell.GetVisualDescendants().OfType<ListBox>().Single());
 
         ScrollViewer PageScroll() => shell.GetVisualDescendants().OfType<ScrollViewer>().First(scroll => scroll.IsEffectivelyVisible);
 

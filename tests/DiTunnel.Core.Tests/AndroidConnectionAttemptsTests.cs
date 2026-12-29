@@ -73,6 +73,43 @@ public sealed class AndroidConnectionAttemptsTests
         Assert.Equal(3, attempts);
     }
 
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    public async Task CancellingBackoffSkipsOnlyAnAlreadyConfirmedStop(bool confirmed, int expectedStops)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var stops = 0;
+        var cleanup = new AndroidAttemptCleanup(() => { stops++; return Task.FromResult(confirmed); });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AndroidConnectionAttempts.RunAsync(
+            async (_, _) =>
+            {
+                cleanup.Starting();
+                await cleanup.StopAsync();
+                throw new TimeoutException();
+            }, (schedule, _, _) =>
+            {
+                if (schedule.Attempt == 2) cancellation.Cancel();
+                return Task.CompletedTask;
+            }, cancellation.Token));
+        await cleanup.StopAsync();
+        Assert.Equal(expectedStops, stops);
+    }
+
+    [Fact]
+    public async Task NewStartOrThrownShutdownAlwaysRearmsCleanup()
+    {
+        var stops = 0;
+        var cleanup = new AndroidAttemptCleanup(() => ++stops == 2
+            ? Task.FromException<bool>(new IOException()) : Task.FromResult(true));
+        cleanup.Starting();
+        await cleanup.StopAsync();
+        cleanup.Starting();
+        await Assert.ThrowsAsync<IOException>(cleanup.StopAsync);
+        await cleanup.StopAsync();
+        Assert.Equal(3, stops);
+    }
+
     [Fact]
     public async Task CancellationDuringBackoffNeverStartsAnotherSession()
     {

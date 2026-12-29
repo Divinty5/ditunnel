@@ -39,6 +39,19 @@ internal static class AndroidConnectionAttempts
 
 }
 
+// One serialized retry loop. Cancellation during backoff must not launch
+// another :vpn process just to STOP an already acknowledged shutdown.
+// Any uncertainty or a new START keeps the normal cleanup path enabled.
+internal sealed class AndroidAttemptCleanup(Func<Task<bool>> stop)
+{
+    private bool confirmed;
+    internal void Starting() => confirmed = false;
+    internal async Task StopAsync()
+    {
+        if (!confirmed) confirmed = await stop();
+    }
+}
+
 internal sealed class AndroidConnectionAttemptHistory
 {
     private readonly ConnectionAttemptHistory shared = new();

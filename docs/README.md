@@ -42,6 +42,7 @@
 
 ## История
 
+- [Предварительный выпуск 0.7.7-update.2](release-0.7.7-update.2.md).
 - [Предварительный выпуск 0.7.7-update.1](release-0.7.7-update.1.md).
 
 - [Android 0.7.3](release-0.7.3-android.md), [портирование настольных систем 0.7.3](desktop-0.7.3-porting.md).

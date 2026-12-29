@@ -24,7 +24,9 @@ internal static class SubscriptionsPage
 {
     public static void Show(ContentControl owner, MainViewModel vm, Action? closePage = null)
     {
-        var originalContent = owner.Content;
+        // The Android shell replaces an open page on resume and owns Back.
+        // Capturing the previous page here would retain every earlier tree.
+        var originalContent = closePage is null ? owner.Content : null;
         if (TopLevel.GetTopLevel(owner) is Window window) window.Title = $"Di-Tunnel · {L.T("Подписки и профили")}";
         var mobile = vm.Platform.ReleaseTarget == ReleaseTarget.AndroidArm64;
         var panel = new StackPanel { Margin = new Thickness(24), Spacing = 14, MaxWidth = 1100,
