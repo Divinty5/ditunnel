@@ -60,7 +60,7 @@ public sealed class UserSettings
         static string Canonical(IEnumerable<string> values, bool ignoreCase) => string.Join('\n', values
             .Select(value => ignoreCase ? value.Trim().ToLowerInvariant() : value.Trim()).Where(value => value.Length > 0)
             .Distinct(StringComparer.Ordinal).OrderBy(value => value, StringComparer.Ordinal));
-        var protection = string.Join('|', KillSwitchEnabled, AllowLocalNetwork, BlockAdsEnabled, StrictAdBlockingEnabled, Ipv4Only, (int)SplitTunnelMode);
+        var protection = string.Join('|', KillSwitchEnabled, AllowLocalNetwork, BlockAdsEnabled, Ipv4Only, (int)SplitTunnelMode);
         var rules = GetSplitTunnelPolicy();
         return SplitTunnelMode == SplitTunnelMode.ProxyAll ? protection
             : string.Join('|', protection, Canonical(rules.Domains, true), Canonical(rules.Processes, !(platform ?? App.Platform).CaseSensitiveApplicationPaths));
@@ -85,7 +85,6 @@ public sealed class UserSettings
     public bool KillSwitchEnabled { get; set; }
     public bool RefreshSubscriptionsDirectly { get; set; }
     public bool BlockAdsEnabled { get; set; }
-    public bool StrictAdBlockingEnabled { get; set; }
     public bool AllowLocalNetwork { get; set; }
     public bool StartWithWindows { get; set; }
     public bool StartMinimized { get; set; }

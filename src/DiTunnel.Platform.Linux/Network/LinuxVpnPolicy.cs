@@ -7,6 +7,7 @@ using DiTunnel.Core.Connection;
 namespace DiTunnel.Platform.Linux.Network;
 
 // Only bounded settings cross IPC; neither nft scripts nor Xray JSON come from the UI.
+// StrictAds is retained for compatibility with the older privileged helper.
 public sealed record LinuxVpnPolicy(SplitTunnelMode Mode, string[] Domains, string[] Processes,
     bool KillSwitch, bool AllowLan, bool BlockAds = false, bool StrictAds = false, bool Ipv4Only = true)
 {

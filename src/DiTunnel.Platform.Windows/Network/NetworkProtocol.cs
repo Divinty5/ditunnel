@@ -5,6 +5,7 @@ using DiTunnel.Core.Profiles;
 
 namespace DiTunnel.Platform.Windows.Network;
 
+// StrictAds remains on the wire for older brokers; the unified filter uses BlockAds only.
 internal sealed record NetworkRequest(long Id, string Operation, ImportedProfile? Profile = null,
     SplitTunnelPolicy? Split = null, ConnectionPolicy? Connection = null, bool BlockAds = false,
     bool StrictAds = false, ServerProbeMode ProbeMode = ServerProbeMode.Fast);

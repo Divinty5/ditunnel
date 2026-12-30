@@ -73,8 +73,7 @@ internal static class Program
             var engine = new Platform.Windows.WindowsNetworkClient(
                 () => App.UserSettings.Current.GetSplitTunnelPolicy(),
                 () => App.UserSettings.Current.GetConnectionPolicy(),
-                () => App.UserSettings.Current.BlockAdsEnabled,
-                () => App.UserSettings.Current.StrictAdBlockingEnabled);
+                () => App.UserSettings.Current.BlockAdsEnabled);
             return new App.ViewModels.MainViewModel(engine,
                 store: new Platform.Windows.WindowsProfileStore(),
                 probe: engine, countryResolver: new Platform.Windows.WindowsServerCountryResolver(),

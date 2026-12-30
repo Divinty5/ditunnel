@@ -57,7 +57,7 @@ internal static partial class Program
             using var ownedStore = store as IDisposable;
             using var network = new LinuxNetworkClient(args.Contains("--network-session-development") ? DBusAddress.Session : null,
                 policy: () => { var settings = UserSettings.Current; var split = settings.GetSplitTunnelPolicy();
-                    return new(split.Mode, split.Domains.ToArray(), split.Processes.Select(LinuxInstalledApplications.ResolveProcessPath).Distinct(StringComparer.Ordinal).ToArray(), settings.KillSwitchEnabled, settings.AllowLocalNetwork, settings.BlockAdsEnabled, settings.StrictAdBlockingEnabled, settings.Ipv4Only); });
+                    return new(split.Mode, split.Domains.ToArray(), split.Processes.Select(LinuxInstalledApplications.ResolveProcessPath).Distinct(StringComparer.Ordinal).ToArray(), settings.KillSwitchEnabled, settings.AllowLocalNetwork, settings.BlockAdsEnabled, settings.BlockAdsEnabled, settings.Ipv4Only); });
             var canProbe = false;
             var canConnect = false;
             var platform = AppPlatform.Linux with { SupportsKillSwitch = false, SupportsAdvancedNetworkSettings = false };

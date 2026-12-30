@@ -178,7 +178,7 @@ public sealed class LinuxVpnSession(string runtimeDirectory, string stateDirecto
         configuration = configuration.WithIpv4Only(policy.Ipv4Only);
         dns = XrayProfileConfiguration.DnsServersFor(policy.Ipv4Only, dns);
         var config = JsonNode.Parse(configuration.Build(endpoint.ToString(), tun: true, tunnelName: name, dnsServers: dns,
-            splitTunnel: policy.Split, blockAds: policy.BlockAds, strictAdBlocking: policy.StrictAds))!;
+            splitTunnel: policy.Split, blockAds: policy.BlockAds))!;
         config["inbounds"]![0]!["settings"]!.AsObject().Remove("autoOutboundsInterface");
         config["log"]!["loglevel"] = "none";
         if (policy.KillSwitch && policy.AllowLan)

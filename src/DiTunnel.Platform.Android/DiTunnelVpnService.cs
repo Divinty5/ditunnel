@@ -190,7 +190,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             var saved = persisted ?? throw new InvalidOperationException("Сначала подключите VPN вручную, чтобы сохранить профиль для постоянного VPN.");
             if (stopRequested || destroyed) throw new System.OperationCanceledException();
             var request = (Profile: saved.Profile, SplitTunnelPolicy: new DiTunnel.Core.Connection.SplitTunnelPolicy(saved.Mode, saved.Domains, saved.Processes),
-                saved.BlockAds, saved.StrictAdBlocking, saved.Ipv4Only);
+                saved.BlockAds, saved.Ipv4Only);
             SubscriptionAccess.EnsureAvailable(request.Profile);
             starting?.Dispose();
             starting = new CancellationTokenSource();
@@ -260,7 +260,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             var xrayPolicy = PolicyForXray(request.SplitTunnelPolicy);
             var assetDirectory = request.BlockAds ? EnsureXrayAssets() : null;
             var configuration = CreateAndroidConfiguration(
-                profileConfiguration.Build(serverAddress.ToString(), tun: true, splitTunnel: xrayPolicy, blockAds: request.BlockAds, strictAdBlocking: request.StrictAdBlocking, dnsServers: dnsServers),
+                profileConfiguration.Build(serverAddress.ToString(), tun: true, splitTunnel: xrayPolicy, blockAds: request.BlockAds, dnsServers: dnsServers),
                 tunnel.Fd, assetDirectory);
             starting.Token.ThrowIfCancellationRequested();
             Stage(VpnStartupStage.Xray);

@@ -49,19 +49,19 @@ internal static class AndroidVpnServiceBridge
         }
     }
 
-    public static Intent CreateStartIntent(Context context, ImportedProfile profile, SplitTunnelPolicy policy, bool blockAds, bool strictAdBlocking, bool ipv4Only = true)
+    public static Intent CreateStartIntent(Context context, ImportedProfile profile, SplitTunnelPolicy policy, bool blockAds, bool ipv4Only = true)
     {
-        var request = new ServiceRequest(profile, policy.Mode, policy.Domains.ToArray(), policy.Processes.ToArray(), blockAds, strictAdBlocking, ipv4Only);
+        var request = new ServiceRequest(profile, policy.Mode, policy.Domains.ToArray(), policy.Processes.ToArray(), blockAds, blockAds, ipv4Only);
         return new Intent(context, typeof(DiTunnelVpnService)).SetAction(DiTunnelVpnService.ActionStart)
             .PutExtra(ExtraRequest, JsonSerializer.Serialize(request, AndroidJsonContext.Default.ServiceRequest));
     }
 
-    public static (ImportedProfile Profile, SplitTunnelPolicy SplitTunnelPolicy, bool BlockAds, bool StrictAdBlocking)? ReadRequest(Intent intent)
+    public static (ImportedProfile Profile, SplitTunnelPolicy SplitTunnelPolicy, bool BlockAds)? ReadRequest(Intent intent)
     {
         var json = intent.GetStringExtra(ExtraRequest);
         if (string.IsNullOrWhiteSpace(json)) return null;
         var request = JsonSerializer.Deserialize(json, AndroidJsonContext.Default.ServiceRequest);
-        return request is null ? null : (request.Profile, new(request.Mode, request.Domains, request.Processes), request.BlockAds, request.StrictAdBlocking);
+        return request is null ? null : (request.Profile, new(request.Mode, request.Domains, request.Processes), request.BlockAds);
     }
 
     internal static Intent CreateStartIntent(Context context, ServiceRequest request) =>
@@ -203,5 +203,6 @@ internal static class AndroidVpnServiceBridge
         }
     }
 
+    // StrictAdBlocking is retained for previously persisted VPN resume requests.
     internal sealed record ServiceRequest(ImportedProfile Profile, SplitTunnelMode Mode, string[] Domains, string[] Processes, bool BlockAds, bool StrictAdBlocking, bool Ipv4Only = true);
 }

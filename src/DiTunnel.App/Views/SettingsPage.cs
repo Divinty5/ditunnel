@@ -139,29 +139,14 @@ internal static class SettingsPage
             if (!vm.Platform.SupportsAdvancedNetworkSettings)
                 panel.Children.Add(Label("На этом этапе Linux направляет весь трафик через VPN. Разделение трафика и блокировка рекламы пока недоступны."));
             var blockAds = new CheckBox { Content = L.T("Блокировать рекламу и трекеры"), IsChecked = vm.Platform.SupportsAdvancedNetworkSettings && UserSettings.Current.BlockAdsEnabled, IsEnabled = vm.Platform.SupportsAdvancedNetworkSettings };
-            var strictAdBlocking = new CheckBox
-            {
-                Content = L.T("Строгая блокировка рекламы"),
-                IsChecked = vm.Platform.SupportsAdvancedNetworkSettings && UserSettings.Current.StrictAdBlockingEnabled,
-                IsEnabled = vm.Platform.SupportsAdvancedNetworkSettings && UserSettings.Current.BlockAdsEnabled
-            };
             blockAds.IsCheckedChanged += (_, _) =>
             {
                 networkSettingsChangedExplicitly = true;
                 UserSettings.Current.BlockAdsEnabled = blockAds.IsChecked == true;
-                strictAdBlocking.IsEnabled = vm.Platform.SupportsAdvancedNetworkSettings && UserSettings.Current.BlockAdsEnabled;
                 Save();
             };
             panel.Children.Add(blockAds);
-            panel.Children.Add(Label("Блокируются известные рекламные домены. В режиме «Обход выбранных» исключения имеют приоритет над фильтром. Реклама YouTube может не блокироваться, поскольку доставляется с тех же доменов, что и видео."));
-            strictAdBlocking.IsCheckedChanged += (_, _) =>
-            {
-                networkSettingsChangedExplicitly = true;
-                UserSettings.Current.StrictAdBlockingEnabled = strictAdBlocking.IsChecked == true;
-                Save();
-            };
-            panel.Children.Add(strictAdBlocking);
-            panel.Children.Add(Label("Дополнительно блокируются общие домены, через которые мобильные рекламные SDK могут загружать объявления. Сервисы Яндекса могут работать с перебоями; добавьте нужные домены в «Обход выбранных» или отключите строгий режим."));
+            panel.Children.Add(Label("Рекламные домены блокируются даже в исключениях РТ. Общие домены Яндекса блокируются, если не добавлены в «Обход выбранных». Реклама с тех же доменов, что и основной контент, может не блокироваться."));
             var killSwitch = killSwitchControl = new CheckBox { Content = L.T("Kill switch: блокировать трафик вне VPN"), IsChecked = UserSettings.Current.KillSwitchEnabled, IsEnabled = vm.Platform.SupportsKillSwitch };
             var allowLan = new CheckBox { Content = L.T("Разрешать локальную сеть при активном kill switch"), IsChecked = UserSettings.Current.AllowLocalNetwork, IsEnabled = vm.Platform.SupportsKillSwitch && UserSettings.Current.KillSwitchEnabled };
             void SaveProtection()

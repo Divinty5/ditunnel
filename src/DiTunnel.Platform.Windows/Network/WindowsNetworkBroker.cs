@@ -53,10 +53,10 @@ public static class WindowsNetworkBroker
         var tasks = new List<Task>();
         var split = SplitTunnelPolicy.Default;
         var connection = ConnectionPolicy.Default;
-        bool ads = false, strict = false;
+        bool ads = false;
         var explicitlyStopped = false;
         var killSwitch = new WindowsKillSwitchController();
-        var engine = new WindowsVpnEngine(() => split, () => connection, killSwitch, () => ads, () => strict);
+        var engine = new WindowsVpnEngine(() => split, () => connection, killSwitch, () => ads);
         var probe = new WindowsServerProbe(killSwitch, engine);
         // All replies and statuses share one queue so a delayed Connecting frame cannot
         // arrive after the final Connected acknowledgement. Event handlers never block cleanup.
@@ -89,7 +89,7 @@ public static class WindowsNetworkBroker
                     {
                         split = request.Split ?? SplitTunnelPolicy.Default;
                         connection = request.Connection ?? ConnectionPolicy.Default;
-                        ads = request.BlockAds; strict = request.StrictAds;
+                        ads = request.BlockAds;
                         explicitlyStopped = false;
                     }
                     switch (request.Operation)

@@ -172,64 +172,79 @@ public sealed class XrayProfileConverterTests
             Assert.Equal("192.168.3.5", outbound.GetProperty("sendThrough").GetString()));
     }
 
-    [Fact]
-    public void ExplicitBypassPrecedesAdBlockingAndUsesBlackholeForOtherTraffic()
-    {
-        var converted = XrayProfileConverter.Convert(new("Test", "VLESS", "vless://00000000-0000-0000-0000-000000000001@example.com:443"));
-        var policy = new SplitTunnelPolicy(SplitTunnelMode.BypassSelected, ["ads.example"], []);
-        using var config = JsonDocument.Parse(converted.Build("192.0.2.1", true, splitTunnel: policy, blockAds: true));
-
-        var outbounds = config.RootElement.GetProperty("outbounds");
-        Assert.Contains(outbounds.EnumerateArray(), item => item.GetProperty("tag").GetString() == "block" && item.GetProperty("protocol").GetString() == "blackhole");
-        var rules = config.RootElement.GetProperty("routing").GetProperty("rules");
-        Assert.Equal("direct", rules[0].GetProperty("outboundTag").GetString());
-        Assert.Equal("domain:ads.example", rules[0].GetProperty("domain")[0].GetString());
-        var firstRule = rules[1];
-        Assert.Equal("geosite:category-ads-all", firstRule.GetProperty("domain")[0].GetString());
-        Assert.Equal("domain:yandexadexchange.net", firstRule.GetProperty("domain")[1].GetString());
-        Assert.Contains(firstRule.GetProperty("domain").EnumerateArray(), item => item.GetString() == "domain:adsdk.yandex.ru");
-        Assert.Contains(firstRule.GetProperty("domain").EnumerateArray(), item => item.GetString() == "domain:an.yandex.ru");
-        Assert.Contains(firstRule.GetProperty("domain").EnumerateArray(), item => item.GetString() == "domain:adfox.ru");
-        Assert.Contains(firstRule.GetProperty("domain").EnumerateArray(), item => item.GetString() == "domain:tracking.intl.miui.com");
-        Assert.Contains(firstRule.GetProperty("domain").EnumerateArray(), item => item.GetString() == "domain:metok.sys.miui.com");
-        Assert.Contains(firstRule.GetProperty("domain").EnumerateArray(), item => item.GetString() == "domain:abtest.mistat.xiaomi.com");
-        Assert.DoesNotContain(firstRule.GetProperty("domain").EnumerateArray(), item => item.GetString() == "domain:yandex.ru");
-        Assert.Equal("block", firstRule.GetProperty("outboundTag").GetString());
-    }
-
-    [Fact]
-    public void StrictAdBlockingAddsSharedAdvertisingInfrastructureOnlyWhenOptedIn()
-    {
-        var converted = XrayProfileConverter.Convert(new("Test", "VLESS", "vless://00000000-0000-0000-0000-000000000001@example.com:443"));
-        using var config = JsonDocument.Parse(converted.Build("192.0.2.1", true, blockAds: true, strictAdBlocking: true));
-
-        var domains = config.RootElement.GetProperty("routing").GetProperty("rules")[0].GetProperty("domain");
-        Assert.Contains(domains.EnumerateArray(), item => item.GetString() == "domain:yandex.ru");
-        Assert.Contains(domains.EnumerateArray(), item => item.GetString() == "domain:yandex.com");
-        Assert.Contains(domains.EnumerateArray(), item => item.GetString() == "domain:avatars.mds.yandex.net");
-        Assert.Contains(domains.EnumerateArray(), item => item.GetString() == "domain:yastatic.net");
-        Assert.DoesNotContain(domains.EnumerateArray(), item => item.GetString() == "domain:www.google.com");
-    }
-
     [Theory]
-    [InlineData("ya.ru")]
-    [InlineData("yandex.ru")]
     [InlineData("ru")]
-    public void StrictAdBlockingHonorsExplicitBypassSuffixBeforeSharedYandexDomains(string exception)
+    [InlineData("yandex.ru")]
+    [InlineData("adsdk.yandex.ru")]
+    [InlineData("рф")]
+    public void DedicatedAdsPrecedeExplicitBypassAndSharedDomainsFollowIt(string exception)
     {
         var converted = XrayProfileConverter.Convert(new("Test", "VLESS", "vless://00000000-0000-0000-0000-000000000001@example.com:443"));
         var policy = new SplitTunnelPolicy(SplitTunnelMode.BypassSelected, [exception, "192.0.2.40"], ["C:/test/browser.exe"]);
-        using var config = JsonDocument.Parse(converted.Build("192.0.2.1", true, splitTunnel: policy, blockAds: true, strictAdBlocking: true));
+        using var config = JsonDocument.Parse(converted.Build("192.0.2.1", true, splitTunnel: policy, blockAds: true));
+        Assert.Contains(config.RootElement.GetProperty("outbounds").EnumerateArray(),
+            item => item.GetProperty("tag").GetString() == "block" && item.GetProperty("protocol").GetString() == "blackhole");
         var rules = config.RootElement.GetProperty("routing").GetProperty("rules");
-        Assert.Equal("direct", rules[0].GetProperty("outboundTag").GetString());
-        Assert.Equal("domain:" + exception, rules[0].GetProperty("domain")[0].GetString());
+        Assert.Equal(5, rules.GetArrayLength());
+        Assert.Equal("block", rules[0].GetProperty("outboundTag").GetString());
+        var dedicated = rules[0].GetProperty("domain").EnumerateArray().Select(x => x.GetString()).ToArray();
+        Assert.Contains("geosite:category-ads-all", dedicated);
+        foreach (var domain in new[] { "yandexadexchange.net", "adsdk.yandex.ru", "an.yandex.ru", "adfox.ru",
+            "tracking.intl.miui.com", "metok.sys.miui.com", "abtest.mistat.xiaomi.com" })
+            Assert.Contains("domain:" + domain, dedicated);
+        Assert.DoesNotContain("domain:yandex.ru", dedicated);
+        Assert.DoesNotContain("domain:yastatic.net", dedicated);
         Assert.Equal("direct", rules[1].GetProperty("outboundTag").GetString());
-        Assert.Equal("192.0.2.40", rules[1].GetProperty("ip")[0].GetString());
+        Assert.Equal("domain:" + SplitTunnelPolicy.NormalizeDomain(exception), rules[1].GetProperty("domain")[0].GetString());
         Assert.Equal("direct", rules[2].GetProperty("outboundTag").GetString());
-        Assert.Equal("C:/test/browser.exe", rules[2].GetProperty("process")[0].GetString());
-        Assert.Equal("block", rules[3].GetProperty("outboundTag").GetString());
-        Assert.Contains(rules[3].GetProperty("domain").EnumerateArray(), x => x.GetString() == "domain:yandex.ru");
-        Assert.Contains(rules[3].GetProperty("domain").EnumerateArray(), x => x.GetString() == "domain:yastatic.net");
+        Assert.Equal("192.0.2.40", rules[2].GetProperty("ip")[0].GetString());
+        Assert.Equal("direct", rules[3].GetProperty("outboundTag").GetString());
+        Assert.Equal("C:/test/browser.exe", rules[3].GetProperty("process")[0].GetString());
+        Assert.Equal("block", rules[4].GetProperty("outboundTag").GetString());
+        var shared = rules[4].GetProperty("domain").EnumerateArray().Select(x => x.GetString()).ToArray();
+        Assert.Equal(new[] { "domain:yandex.ru", "domain:yandex.com", "domain:avatars.mds.yandex.net", "domain:yastatic.net" }, shared);
+    }
+
+    [Theory]
+    [InlineData(SplitTunnelMode.ProxyAll)]
+    [InlineData(SplitTunnelMode.BypassSelected)]
+    [InlineData(SplitTunnelMode.ProxySelected)]
+    public void DisablingAdBlockingOmitsBothFilters(SplitTunnelMode mode)
+    {
+        var converted = XrayProfileConverter.Convert(new("Test", "VLESS", "vless://00000000-0000-0000-0000-000000000001@example.com:443"));
+        using var config = JsonDocument.Parse(converted.Build("192.0.2.1", true,
+            splitTunnel: new(mode, ["ru"], []), blockAds: false));
+        var rules = config.RootElement.GetProperty("routing").GetProperty("rules");
+        Assert.DoesNotContain(rules.EnumerateArray(), rule => rule.GetProperty("outboundTag").GetString() == "block");
+    }
+
+    [Theory]
+    [InlineData("adsdk.yandex.ru", "block")]
+    [InlineData("an.yandex.ru", "block")]
+    [InlineData("ya.ru", "direct")]
+    [InlineData("maps.yandex.ru", "direct")]
+    [InlineData("store.example.ru", "direct")]
+    [InlineData("yastatic.net", "block")]
+    [InlineData("example.com", "proxy")]
+    public void RussianTldBypassDoesNotUnlockKnownAdDomains(string domain, string expected)
+    {
+        var converted = XrayProfileConverter.Convert(new("Test", "VLESS", "vless://00000000-0000-0000-0000-000000000001@example.com:443"));
+        using var config = JsonDocument.Parse(converted.Build("192.0.2.1", true,
+            splitTunnel: new(SplitTunnelMode.BypassSelected, ["ru", "рф"], []), blockAds: true));
+        // Evaluate explicit domain suffix rules. geosite entries are covered by the pinned data runtime.
+        var rules = config.RootElement.GetProperty("routing").GetProperty("rules").EnumerateArray();
+        var result = "proxy";
+        foreach (var rule in rules)
+        {
+            if (!rule.TryGetProperty("domain", out var domains)) continue;
+            if (!domains.EnumerateArray().Any(item => item.GetString() is string value &&
+                value.StartsWith("domain:", StringComparison.Ordinal) &&
+                (domain.Equals(value[7..], StringComparison.OrdinalIgnoreCase) ||
+                 domain.EndsWith("." + value[7..], StringComparison.OrdinalIgnoreCase)))) continue;
+            result = rule.GetProperty("outboundTag").GetString()!;
+            break;
+        }
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -237,12 +252,14 @@ public sealed class XrayProfileConverterTests
     {
         var converted = XrayProfileConverter.Convert(new("Test", "VLESS", "vless://00000000-0000-0000-0000-000000000001@example.com:443"));
         var policy = new SplitTunnelPolicy(SplitTunnelMode.ProxySelected, ["yandex.ru"], []);
-        using var config = JsonDocument.Parse(converted.Build("192.0.2.1", true, splitTunnel: policy, blockAds: true, strictAdBlocking: true));
+        using var config = JsonDocument.Parse(converted.Build("192.0.2.1", true, splitTunnel: policy, blockAds: true));
         var rules = config.RootElement.GetProperty("routing").GetProperty("rules");
-        Assert.Equal("block", rules[0].GetProperty("outboundTag").GetString());
-        Assert.Equal("proxy", rules[1].GetProperty("outboundTag").GetString());
-        Assert.Equal("proxy", rules[2].GetProperty("outboundTag").GetString());
-        Assert.Equal("domain:yandex.ru", rules[2].GetProperty("domain")[0].GetString());
+        Assert.Equal("proxy", rules[0].GetProperty("outboundTag").GetString());
+        Assert.Equal("1.1.1.1", rules[0].GetProperty("ip")[0].GetString());
+        Assert.Equal("block", rules[1].GetProperty("outboundTag").GetString());
+        Assert.Equal("block", rules[2].GetProperty("outboundTag").GetString());
+        Assert.Equal("proxy", rules[3].GetProperty("outboundTag").GetString());
+        Assert.Equal("domain:yandex.ru", rules[3].GetProperty("domain")[0].GetString());
     }
 
     [Fact]
@@ -251,7 +268,7 @@ public sealed class XrayProfileConverterTests
         var converted = XrayProfileConverter.Convert(new("Test", "VLESS", "vless://00000000-0000-0000-0000-000000000001@example.com:443"))
             .WithIpv4Only(true) with { IsLocalProxy = true };
         var policy = new SplitTunnelPolicy(SplitTunnelMode.BypassSelected, ["ru", "1.1.1.1", "2001:db8::1"], []);
-        using var config = JsonDocument.Parse(converted.Build("192.0.2.1", true, splitTunnel: policy, blockAds: true, strictAdBlocking: true));
+        using var config = JsonDocument.Parse(converted.Build("192.0.2.1", true, splitTunnel: policy, blockAds: true));
         var rules = config.RootElement.GetProperty("routing").GetProperty("rules");
         Assert.Equal("dns-upstream", rules[0].GetProperty("inboundTag")[0].GetString());
         Assert.Equal("dns-ipv4", rules[1].GetProperty("outboundTag").GetString());
@@ -259,9 +276,10 @@ public sealed class XrayProfileConverterTests
         Assert.Equal("::/0", rules[2].GetProperty("ip")[0].GetString());
         Assert.Equal("proxy", rules[3].GetProperty("outboundTag").GetString());
         Assert.Equal("1.1.1.1", rules[3].GetProperty("ip")[0].GetString());
-        Assert.Equal("direct", rules[4].GetProperty("outboundTag").GetString());
+        Assert.Equal("block", rules[4].GetProperty("outboundTag").GetString());
         Assert.Equal("direct", rules[5].GetProperty("outboundTag").GetString());
-        Assert.Equal("block", rules[6].GetProperty("outboundTag").GetString());
+        Assert.Equal("direct", rules[6].GetProperty("outboundTag").GetString());
+        Assert.Equal("block", rules[7].GetProperty("outboundTag").GetString());
     }
 
     private static ImportedProfile Vmess(string transport = "ws", string tls = "tls", string cipher = "auto", string aid = "0", string insecure = "0")

@@ -23,7 +23,7 @@ public sealed record XrayProfileConfiguration(string ServerHost, ushort ServerPo
         var selected = servers.Where(value => !ipv4Only || IPAddress.TryParse(value, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork).ToArray();
         return selected.Length > 0 ? selected : ["1.1.1.1", "1.0.0.1"];
     }
-    public string Build(string serverAddress, bool tun, int proxyPort = 18080, SplitTunnelPolicy? splitTunnel = null, string? tunnelName = null, string? outboundSourceAddress = null, bool blockAds = false, bool strictAdBlocking = false, IReadOnlyList<string>? dnsServers = null, bool enableSocksUdp = false, ProbeSocksCredentials? proxyCredentials = null)
+    public string Build(string serverAddress, bool tun, int proxyPort = 18080, SplitTunnelPolicy? splitTunnel = null, string? tunnelName = null, string? outboundSourceAddress = null, bool blockAds = false, IReadOnlyList<string>? dnsServers = null, bool enableSocksUdp = false, ProbeSocksCredentials? proxyCredentials = null)
     {
         if (!tun) ArgumentNullException.ThrowIfNull(proxyCredentials);
         var outbound = (JsonObject)Outbound.DeepClone();
@@ -83,14 +83,12 @@ public sealed record XrayProfileConfiguration(string ServerHost, ushort ServerPo
             if (processes.Length > 0) rules.Add(new JsonObject { ["process"] = new JsonArray(processes), ["outboundTag"] = selectedTag });
         }
 
-        // First matching rule wins. Explicit bypass selections must reach the
-        // direct outbound before the ad filter, but never override DNS/family safeguards.
+        // Xray uses the first matching rule. Preserve DNS and IP-family safeguards.
         var bypassSelected = splitTunnel.Mode == SplitTunnelMode.BypassSelected;
-        if (bypassSelected)
-        {
-            if (IsLocalProxy) AddForcedDnsRoute();
-            AddSplitRules();
-        }
+        if (IsLocalProxy || splitTunnel.Mode == SplitTunnelMode.ProxySelected) AddForcedDnsRoute();
+
+        // Dedicated advertising and tracking endpoints are blocked even when a broad
+        // domain, IP, or process is selected for direct routing.
         if (blockAds)
         {
             var blockedDomains = new JsonArray(
@@ -99,8 +97,8 @@ public sealed record XrayProfileConfiguration(string ServerHost, ushort ServerPo
                 // upstream geosite currently does not mark it with the @ads attribute.
                 "domain:yandexadexchange.net",
                 // Yandex Mobile Ads can request inventory through Direct/Adfox endpoints
-                // before fetching the creative. Block the dedicated ad services, but do
-                // not block shared yandex.ru/yastatic.net content hosts in normal mode.
+                // before fetching the creative. Block the dedicated ad services and
+                // handle shared yandex.ru/yastatic.net content hosts separately.
                 "domain:adsdk.yandex.ru",
                 "domain:an.yandex.ru",
                 "domain:adfox.ru",
@@ -110,26 +108,22 @@ public sealed record XrayProfileConfiguration(string ServerHost, ushort ServerPo
                 "domain:tracking.intl.miui.com",
                 "domain:metok.sys.miui.com",
                 "domain:abtest.mistat.xiaomi.com");
-            if (strictAdBlocking)
-            {
-                // Captured mobile-ad traffic can deliberately use shared Yandex frontends
-                // and content CDNs. This opt-in mode accepts the resulting collateral damage.
-                blockedDomains.Add("domain:yandex.ru");
-                blockedDomains.Add("domain:yandex.com");
-                blockedDomains.Add("domain:avatars.mds.yandex.net");
-                blockedDomains.Add("domain:yastatic.net");
-            }
+            rules.Add(new JsonObject { ["domain"] = blockedDomains, ["outboundTag"] = "block" });
+        }
+        if (bypassSelected) AddSplitRules();
+
+        // Shared Yandex hosts can serve both ads and legitimate content.
+        // Explicit bypass rules take priority over this broader fallback.
+        if (blockAds)
+        {
             rules.Add(new JsonObject
             {
-                ["domain"] = blockedDomains,
+                ["domain"] = new JsonArray("domain:yandex.ru", "domain:yandex.com",
+                    "domain:avatars.mds.yandex.net", "domain:yastatic.net"),
                 ["outboundTag"] = "block"
             });
         }
-        if (!bypassSelected)
-        {
-            if (IsLocalProxy || splitTunnel.Mode == SplitTunnelMode.ProxySelected) AddForcedDnsRoute();
-            AddSplitRules();
-        }
+        if (!bypassSelected) AddSplitRules();
         var result = new JsonObject
         {
             ["log"] = new JsonObject { ["loglevel"] = tun ? "info" : "none" },
