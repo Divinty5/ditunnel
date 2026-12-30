@@ -77,19 +77,27 @@ public sealed class ProbeLifecycleTests
     }
     private static UdpClient ReserveUdpWithUsableTcpPort()
     {
-        for (var attempt = 0; attempt < 32; attempt++)
+        for (var attempt = 0; attempt < 64; attempt++)
         {
-            using var tcp = new TcpListener(IPAddress.Loopback, 0);
-            tcp.Start();
+            // Sequential ephemeral allocations can all land in a large UDP-only
+            // exclusion range on Windows (Hyper-V/WSL). Try unrelated explicit
+            // loopback port numbers if the first 32 ephemeral selections fail.
+            using var tcp = new TcpListener(IPAddress.Loopback, attempt < 32 ? 0 : Random.Shared.Next(20000, 45000));
             var udp = new UdpClient(AddressFamily.InterNetwork);
             try
             {
+                tcp.Start();
                 udp.Client.Bind(tcp.LocalEndpoint);
                 return udp;
             }
             catch (SocketException error) when (error.SocketErrorCode is SocketError.AccessDenied or SocketError.AddressAlreadyInUse)
             {
                 udp.Dispose();
+            }
+            catch
+            {
+                udp.Dispose();
+                throw;
             }
         }
         throw new InvalidOperationException("No common loopback TCP/UDP test port is available.");
