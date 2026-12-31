@@ -84,7 +84,6 @@ public sealed record XrayProfileConfiguration(string ServerHost, ushort ServerPo
         }
 
         // Xray uses the first matching rule. Preserve DNS and IP-family safeguards.
-        var bypassSelected = splitTunnel.Mode == SplitTunnelMode.BypassSelected;
         if (IsLocalProxy || splitTunnel.Mode == SplitTunnelMode.ProxySelected) AddForcedDnsRoute();
 
         // Dedicated advertising and tracking endpoints are blocked even when a broad
@@ -97,8 +96,8 @@ public sealed record XrayProfileConfiguration(string ServerHost, ushort ServerPo
                 // upstream geosite currently does not mark it with the @ads attribute.
                 "domain:yandexadexchange.net",
                 // Yandex Mobile Ads can request inventory through Direct/Adfox endpoints
-                // before fetching the creative. Block the dedicated ad services and
-                // handle shared yandex.ru/yastatic.net content hosts separately.
+                // before fetching the creative. Block the dedicated ad services only;
+                // shared content hosts must continue to obey the selected routing policy.
                 "domain:adsdk.yandex.ru",
                 "domain:an.yandex.ru",
                 "domain:adfox.ru",
@@ -110,20 +109,7 @@ public sealed record XrayProfileConfiguration(string ServerHost, ushort ServerPo
                 "domain:abtest.mistat.xiaomi.com");
             rules.Add(new JsonObject { ["domain"] = blockedDomains, ["outboundTag"] = "block" });
         }
-        if (bypassSelected) AddSplitRules();
-
-        // Shared Yandex hosts can serve both ads and legitimate content.
-        // Explicit bypass rules take priority over this broader fallback.
-        if (blockAds)
-        {
-            rules.Add(new JsonObject
-            {
-                ["domain"] = new JsonArray("domain:yandex.ru", "domain:yandex.com",
-                    "domain:avatars.mds.yandex.net", "domain:yastatic.net"),
-                ["outboundTag"] = "block"
-            });
-        }
-        if (!bypassSelected) AddSplitRules();
+        AddSplitRules();
         var result = new JsonObject
         {
             ["log"] = new JsonObject { ["loglevel"] = tun ? "info" : "none" },

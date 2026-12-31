@@ -3,9 +3,13 @@ param(
     [string]$AndroidRoot = 'D:\DiTunnel-Android',
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
-    [string]$RuntimeIdentifier = 'android-arm64',
+    [ValidateSet('android-arm64','android-arm')][string]$RuntimeIdentifier = 'android-arm64',
     [string]$JavaSdkDirectory = 'C:\Program Files\Android\Android Studio\jbr',
-    [string]$SigningConfig
+    [string]$SigningConfig,
+    [string]$Arm32LibXrayAar,
+    [string]$Arm32LibXraySha256,
+    [string]$Arm32AwgLibrary,
+    [string]$Arm32AwgSha256
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,6 +40,7 @@ if ([string]::IsNullOrWhiteSpace($version)) {
 
 $architecture = switch ($RuntimeIdentifier) {
     'android-arm64' { 'arm64' }
+    'android-arm' { 'arm32' }
     default { throw "Для $RuntimeIdentifier не задано имя архитектуры APK" }
 }
 
@@ -80,6 +85,47 @@ $env:DITUNNEL_ANDROID_AWG_ROOT = Join-Path $AndroidRoot 'amneziawg\native'
 $env:TEMP = Join-Path $AndroidRoot 'temp'
 $env:TMP = $env:TEMP
 $env:JAVA_HOME = $JavaSdkDirectory
+$abi = if ($RuntimeIdentifier -eq 'android-arm') { 'armeabi-v7a' } else { 'arm64-v8a' }
+$env:DITUNNEL_ANDROID_TARGET_ABI = $abi
+$env:DITUNNEL_LIBXRAY_ARM32_SHA256 = ''
+if ($RuntimeIdentifier -eq 'android-arm') {
+    if ($Arm32LibXrayAar -or $Arm32LibXraySha256 -or $Arm32AwgLibrary -or $Arm32AwgSha256) {
+        # Explicit opt-in for independently source-built native binaries. Never
+        # accept an incomplete set or implicitly reuse a cached ARM32 binary.
+        if (-not $Arm32LibXrayAar -or -not $Arm32AwgLibrary -or
+            $Arm32LibXraySha256 -notmatch '^[0-9a-fA-F]{64}$' -or
+            $Arm32AwgSha256 -notmatch '^[0-9a-fA-F]{64}$') {
+            throw 'Both ARM32 native paths and their full SHA-256 values are required.'
+        }
+        $arm32Aar = (Get-Item -LiteralPath $Arm32LibXrayAar).FullName
+        $arm32Awg = (Get-Item -LiteralPath $Arm32AwgLibrary).FullName
+        if ((Get-FileHash -LiteralPath $arm32Aar -Algorithm SHA256).Hash -ne $Arm32LibXraySha256 -or
+            (Get-FileHash -LiteralPath $arm32Awg -Algorithm SHA256).Hash -ne $Arm32AwgSha256) {
+            throw 'Prebuilt ARM32 native input SHA-256 mismatch.'
+        }
+        $nativeRoot = Join-Path $buildRoot 'verified-arm32-native'
+        $awgDirectory = Join-Path $nativeRoot $abi
+        New-Item -ItemType Directory -Force -Path $nativeRoot, $awgDirectory | Out-Null
+        $env:DITUNNEL_LIBXRAY_AAR = Join-Path $nativeRoot 'libXray.aar'
+        Copy-Item -LiteralPath $arm32Aar -Destination $env:DITUNNEL_LIBXRAY_AAR
+        $awgDestination = Join-Path $awgDirectory 'libditunnel-awg.so'
+        Copy-Item -LiteralPath $arm32Awg -Destination $awgDestination
+        if ((Get-FileHash -LiteralPath $env:DITUNNEL_LIBXRAY_AAR -Algorithm SHA256).Hash -ne $Arm32LibXraySha256 -or
+            (Get-FileHash -LiteralPath $awgDestination -Algorithm SHA256).Hash -ne $Arm32AwgSha256) {
+            throw 'Staged ARM32 native input SHA-256 mismatch.'
+        }
+        $env:DITUNNEL_ANDROID_AWG_ROOT = $nativeRoot
+    } else {
+        # Default: build the pinned sources; never substitute the ARM64 AAR.
+        & (Join-Path $PSScriptRoot 'Build-AmneziaWG.ps1')
+        & (Join-Path $PSScriptRoot 'Build-AndroidAwgBridge.ps1') -EnvironmentRoot $AndroidRoot -Abi $abi
+        $env:DITUNNEL_LIBXRAY_AAR = Join-Path $AndroidRoot "libxray/$($androidRuntime.libXray.version)/arm32/libXray.aar"
+        & (Join-Path $PSScriptRoot 'Build-AndroidLibXrayArm32.ps1') -EnvironmentRoot $AndroidRoot -AndroidSdkDirectory $env:ANDROID_HOME -JavaSdkDirectory $JavaSdkDirectory -OutputAar $env:DITUNNEL_LIBXRAY_AAR
+    }
+    $env:DITUNNEL_LIBXRAY_ARM32_SHA256 = (Get-FileHash -LiteralPath $env:DITUNNEL_LIBXRAY_AAR -Algorithm SHA256).Hash
+} elseif ($Arm32LibXrayAar -or $Arm32LibXraySha256 -or $Arm32AwgLibrary -or $Arm32AwgSha256) {
+    throw 'ARM32 native inputs may only be supplied for android-arm.'
+}
 
 New-Item -ItemType Directory -Force -Path $publishDirectory, $releaseRoot, $env:TEMP | Out-Null
 
@@ -100,7 +146,7 @@ if (-not (Test-Path -LiteralPath $sourceApk -PathType Leaf)) {
     throw "Подписанный APK не найден: $sourceApk"
 }
 & (Join-Path $PSScriptRoot 'Test-AndroidApk.ps1') -Apk $sourceApk `
-    -BuildTools (Join-Path $env:ANDROID_HOME 'build-tools/36.0.0') @apkChecks
+    -BuildTools (Join-Path $env:ANDROID_HOME 'build-tools/36.0.0') -Abi $abi @apkChecks
 
 Copy-Item -LiteralPath $sourceApk -Destination $destinationApk -Force
 $hash = Get-FileHash -LiteralPath $destinationApk -Algorithm SHA256

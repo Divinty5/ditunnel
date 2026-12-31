@@ -96,11 +96,19 @@ jobs:
       ref: ${{ github.sha }}
 
   windows:
-    name: Windows x64
+    name: Windows ${{ matrix.arch }}
     needs: source
     if: needs.source.outputs.windows == 'true'
     runs-on: windows-2022
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            artifact: windows-package
+          - arch: x86
+            artifact: windows-x86-package
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,9 +119,9 @@ jobs:
       - name: Build and verify the compressed Windows installer
         id: package
         run: |
-          ./scripts/Build-WindowsInstaller.ps1 -Test
+          ./scripts/Build-WindowsInstaller.ps1 -Test -Architecture "${{ matrix.arch }}"
           $version = ([string]([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup.WindowsVersion).Trim()
-          $installer = Get-Item -LiteralPath "artifacts/installer/Di-Tunnel-$version-Setup-x64.exe"
+          $installer = Get-Item -LiteralPath "artifacts/installer/Di-Tunnel-$version-Setup-${{ matrix.arch }}.exe"
           if ($installer.VersionInfo.ProductVersion.Trim() -ne $version) { throw 'Unexpected Windows installer version.' }
           if ((Get-AuthenticodeSignature -LiteralPath $installer.FullName).Status -ne 'NotSigned') {
             throw 'Unexpected Authenticode status. This workflow builds the unsigned Windows installer.'
@@ -127,7 +135,7 @@ jobs:
       - name: Run Windows and shared tests
         run: |
           $runtime = Get-Content -Raw eng/xray-version.json | ConvertFrom-Json
-          $env:DITUNNEL_TEST_XRAY = Join-Path $PWD ".tools/xray/$($runtime.version)/windows-x64/xray.exe"
+          $env:DITUNNEL_TEST_XRAY = Join-Path $PWD ".tools/xray/$($runtime.version)/windows-${{ matrix.arch }}/xray.exe"
           $failed = @()
           foreach ($suite in @('Core', 'Infrastructure.Xray', 'App', 'Platform.Windows')) {
             $project = "DiTunnel.$suite.Tests"
@@ -137,7 +145,7 @@ jobs:
           if ($failed.Count) { throw "Test suites failed: $($failed -join ', ')" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-package
+          name: ${{ matrix.artifact }}
           path: |
             artifacts/installer/${{ steps.package.outputs.filename }}
             artifacts/installer/${{ steps.package.outputs.filename }}.sha256
@@ -146,11 +154,21 @@ jobs:
           compression-level: 0
 
   android:
-    name: Android ARM64
+    name: Android ${{ matrix.arch }}
     needs: source
     if: needs.source.outputs.android == 'true'
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            rid: android-arm64
+            artifact: android-package
+          - arch: arm32
+            rid: android-arm
+            artifact: android-arm32-package
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -168,13 +186,13 @@ jobs:
         id: package
         run: |
           ./scripts/Build-AndroidCi.ps1 -RuntimeDirectory (Join-Path $env:RUNNER_TEMP 'ditunnel-android') `
-            -AndroidSdkDirectory $env:ANDROID_HOME -JavaSdkDirectory $env:JAVA_HOME_21_X64
+            -AndroidSdkDirectory $env:ANDROID_HOME -JavaSdkDirectory $env:JAVA_HOME_21_X64 -RuntimeIdentifier "${{ matrix.rid }}"
           $version = ([string]([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup.AndroidVersion).Trim()
-          "filename=Di-Tunnel-$version-arm64-ci.apk" >> $env:GITHUB_OUTPUT
+          "filename=Di-Tunnel-$version-${{ matrix.arch }}-ci.apk" >> $env:GITHUB_OUTPUT
           git rev-parse HEAD > artifacts/android/ci/source-commit.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-package
+          name: ${{ matrix.artifact }}
           path: |
             artifacts/android/ci/${{ steps.package.outputs.filename }}
             artifacts/android/ci/${{ steps.package.outputs.filename }}.sha256

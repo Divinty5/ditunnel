@@ -28,7 +28,7 @@ public static class ReleaseChecker
             var appVersion = UserSettings.Version;
             if (!ReleaseVersion.TryParse(appVersion.Split('+', 2)[0], out var currentVersion))
                 return new("Не удалось определить версию релиза.");
-            return await CheckPublishedAsync(Client, appVersion, currentVersion, App.Platform.ReleaseTarget, onlyStable, deadline.Token);
+            return await CheckPublishedAsync(Client, appVersion, currentVersion, App.Platform.UpdateTarget, onlyStable, deadline.Token);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { return new("Не удалось проверить обновления. Попробуйте позже."); }
@@ -86,13 +86,7 @@ public static class ReleaseChecker
         string? installerUrl = null;
         string? checksumUrl = null;
         var displayVersion = remote.Label;
-        var installerName = target switch
-        {
-            ReleaseTarget.WindowsX64 => $"Di-Tunnel-{displayVersion}-Setup-x64.exe",
-            ReleaseTarget.AndroidArm64 => $"Di-Tunnel-{displayVersion}-arm64.apk",
-            ReleaseTarget.LinuxX64 => $"Di-Tunnel-{displayVersion}-linux-amd64.deb",
-            _ => throw new ArgumentOutOfRangeException(nameof(target))
-        };
+        var installerName = PackageName(displayVersion, target);
         if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
         {
             foreach (var asset in assets.EnumerateArray())
@@ -175,6 +169,16 @@ public static class ReleaseChecker
 
     private static ReleaseCheckResult Available(AppRelease release) =>
         new($"Доступна новая версия: {release.VersionLabel}", release);
+
+    public static string PackageName(string version, ReleaseTarget target) => target switch
+    {
+        ReleaseTarget.WindowsX64 => $"Di-Tunnel-{version}-Setup-x64.exe",
+        ReleaseTarget.WindowsX86 => $"Di-Tunnel-{version}-Setup-x86.exe",
+        ReleaseTarget.AndroidArm64 => $"Di-Tunnel-{version}-arm64.apk",
+        ReleaseTarget.AndroidArm32 => $"Di-Tunnel-{version}-arm32.apk",
+        ReleaseTarget.LinuxX64 => $"Di-Tunnel-{version}-linux-amd64.deb",
+        _ => throw new ArgumentOutOfRangeException(nameof(target))
+    };
 
     public static string FormatVersion(Version version) => version.Build >= 0 ? version.ToString(3) : version.ToString();
 }

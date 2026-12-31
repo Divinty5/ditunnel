@@ -1,19 +1,20 @@
 [CmdletBinding()]
 param(
     [string]$Destination,
-    [string]$ManifestPath
+    [string]$ManifestPath,
+    [ValidateSet('x64', 'x86')][string]$Architecture = 'x64'
 )
 
 $ErrorActionPreference = 'Stop'
 
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 if (-not $ManifestPath) {
-    $ManifestPath = Join-Path $repositoryRoot 'eng\xray-version.json'
+    $ManifestPath = Join-Path $repositoryRoot $(if ($Architecture -eq 'x86') { 'eng/xray-windows-x86-version.json' } else { 'eng/xray-version.json' })
 }
 $manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
 
 if ([string]::IsNullOrWhiteSpace($Destination)) {
-    $Destination = Join-Path $repositoryRoot ".tools\xray\$($manifest.version)\windows-x64"
+    $Destination = Join-Path $repositoryRoot ".tools\xray\$($manifest.version)\windows-$Architecture"
 }
 
 $destinationPath = [System.IO.Path]::GetFullPath($Destination)

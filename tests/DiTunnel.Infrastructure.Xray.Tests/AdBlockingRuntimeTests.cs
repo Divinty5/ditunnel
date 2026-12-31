@@ -9,8 +9,11 @@ namespace DiTunnel.Infrastructure.Xray.Tests;
 [Collection("Xray runtime")]
 public sealed class AdBlockingRuntimeTests
 {
-    [Fact]
-    public async Task ActualXrayBlocksAdHostsDespiteRussianTldBypass()
+    [Theory]
+    [InlineData(SplitTunnelMode.ProxyAll)]
+    [InlineData(SplitTunnelMode.BypassSelected)]
+    [InlineData(SplitTunnelMode.ProxySelected)]
+    public async Task ActualXrayBlocksAdHostsAndRoutesSharedContentNormally(SplitTunnelMode mode)
     {
         var runtime = XrayTestRuntime.Find();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -24,8 +27,14 @@ public sealed class AdBlockingRuntimeTests
         var credentials = ProbeSocksCredentials.Create();
         var config = XrayProfileConverter.Convert(new("Synthetic", "VLESS",
             "vless://00000000-0000-0000-0000-000000000001@example.com:443"));
+        string[] selectedDomains = mode switch
+        {
+            SplitTunnelMode.BypassSelected => ["ru", "рф"],
+            SplitTunnelMode.ProxySelected => ["yandex.ru", "yastatic.net"],
+            _ => []
+        };
         var json = JsonNode.Parse(config.Build("192.0.2.1", false, port,
-            splitTunnel: new(SplitTunnelMode.BypassSelected, ["ru", "рф"], []),
+            splitTunnel: new(mode, selectedDomains, []),
             blockAds: true, proxyCredentials: credentials))!.AsObject();
         var outbounds = json["outbounds"]!.AsArray();
         for (var i = 0; i < outbounds.Count; i++)
@@ -61,9 +70,17 @@ public sealed class AdBlockingRuntimeTests
             Assert.Equal(marker, await http.GetStringAsync("http://" + host + "/", token));
             await serving;
         }
-        await AssertRoute("maps.yandex.ru", direct, "DIRECT");
-        await AssertRoute("example.com", proxy, "PROXY");
-        foreach (var host in new[] { "adsdk.yandex.ru", "an.yandex.ru", "yastatic.net" })
+        async Task AssertAllowed(string host, bool expectedDirect) =>
+            await AssertRoute(host, expectedDirect ? direct : proxy, expectedDirect ? "DIRECT" : "PROXY");
+        // Test the generated configuration against the pinned geosite file in a real Xray
+        // process. These are shared page/CSS/JS/image hosts, not ad-only endpoints.
+        foreach (var host in new[] { "yandex.ru", "maps.yandex.ru", "disk.yandex.ru", "weather.yandex.ru" })
+            await AssertAllowed(host, mode == SplitTunnelMode.BypassSelected);
+        foreach (var host in new[] { "yandex.com", "avatars.mds.yandex.net", "example.com" })
+            await AssertAllowed(host, mode == SplitTunnelMode.ProxySelected);
+        foreach (var host in new[] { "yastatic.net", "s3.yastatic.net" })
+            await AssertAllowed(host, false);
+        foreach (var host in new[] { "adsdk.yandex.ru", "an.yandex.ru", "yandexadexchange.net", "adfox.ru", "ad.doubleclick.net" })
         {
             await Assert.ThrowsAsync<HttpRequestException>(() => http.GetStringAsync("http://" + host + "/", token));
             Assert.False(direct.Pending());

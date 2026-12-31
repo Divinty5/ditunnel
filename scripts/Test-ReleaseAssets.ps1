@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     [string]$WindowsInstaller,
+    [string]$WindowsX86Installer,
     [string]$AndroidApk,
+    [string]$AndroidArm32Apk,
     [string]$LinuxDeb,
     [string]$LinuxRun
 )
@@ -13,6 +15,8 @@ $androidVersion = @($properties.AndroidVersion | Where-Object { $_ })[0].Trim()
 $linuxVersion = @($properties.LinuxVersion | Where-Object { $_ })[0].Trim()
 $assets = @(
     @{ Path = $WindowsInstaller; Version = $windowsVersion; Name = "Di-Tunnel-$windowsVersion-Setup-x64.exe" }
+    @{ Path = $WindowsX86Installer; Version = $windowsVersion; Name = "Di-Tunnel-$windowsVersion-Setup-x86.exe" }
+    @{ Path = $AndroidArm32Apk; Version = $androidVersion; Name = "Di-Tunnel-$androidVersion-arm32.apk" }
     @{ Path = $AndroidApk; Version = $androidVersion; Name = "Di-Tunnel-$androidVersion-arm64.apk" }
     @{ Path = $LinuxDeb; Version = $linuxVersion; Name = "Di-Tunnel-$linuxVersion-linux-amd64.deb" }
     @{ Path = $LinuxRun; Version = $linuxVersion; Name = "Di-Tunnel-$linuxVersion-linux-amd64.run" }

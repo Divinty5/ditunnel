@@ -4,7 +4,10 @@
     <TargetFramework>net10.0-android36.0</TargetFramework>
     <SupportedOSPlatformVersion>$(AndroidMinimumApiLevel).0</SupportedOSPlatformVersion>
     <LibXrayAarPath Condition="'$(LibXrayAarPath)' == '' and '$(DITUNNEL_LIBXRAY_AAR)' != ''">$(DITUNNEL_LIBXRAY_AAR)</LibXrayAarPath>
-    <LibXrayAarSha256>4DDB0608FFEE6E642AB9CDA056C37DF0B420A6B1E2BE7292DE33A1A3F3CA7A9A</LibXrayAarSha256>
+    <DiTunnelAndroidAbi Condition="'$(RuntimeIdentifier)' == 'android-arm' or '$(DITUNNEL_ANDROID_TARGET_ABI)' == 'armeabi-v7a'">armeabi-v7a</DiTunnelAndroidAbi>
+    <DiTunnelAndroidAbi Condition="'$(DiTunnelAndroidAbi)' == ''">arm64-v8a</DiTunnelAndroidAbi>
+    <LibXrayAarSha256 Condition="'$(DiTunnelAndroidAbi)' == 'arm64-v8a'">4DDB0608FFEE6E642AB9CDA056C37DF0B420A6B1E2BE7292DE33A1A3F3CA7A9A</LibXrayAarSha256>
+    <LibXrayAarSha256 Condition="'$(DiTunnelAndroidAbi)' == 'armeabi-v7a'">$(DITUNNEL_LIBXRAY_ARM32_SHA256)</LibXrayAarSha256>
   </PropertyGroup>
 
   <ItemGroup Condition="Exists('$(LibXrayAarPath)')">
@@ -14,6 +17,7 @@
   <ItemGroup>
     <AssemblyMetadata Include="AndroidVersion" Value="$(AndroidVersion)" />
     <AndroidNativeLibrary Include="$(DITUNNEL_ANDROID_AWG_ROOT)\arm64-v8a\libditunnel-awg.so" Condition="Exists('$(DITUNNEL_ANDROID_AWG_ROOT)\arm64-v8a\libditunnel-awg.so')" />
+    <AndroidNativeLibrary Include="$(DITUNNEL_ANDROID_AWG_ROOT)\armeabi-v7a\libditunnel-awg.so" Condition="'$(DiTunnelAndroidAbi)' == 'armeabi-v7a' and Exists('$(DITUNNEL_ANDROID_AWG_ROOT)\armeabi-v7a\libditunnel-awg.so')" />
     <AndroidNativeLibrary Include="$(DITUNNEL_ANDROID_AWG_ROOT)\x86_64\libditunnel-awg.so" Condition="Exists('$(DITUNNEL_ANDROID_AWG_ROOT)\x86_64\libditunnel-awg.so')" />
     <ProjectReference Include="..\DiTunnel.Core\DiTunnel.Core.csproj" />
     <ProjectReference Include="..\DiTunnel.Infrastructure.Xray\DiTunnel.Infrastructure.Xray.csproj" />
@@ -26,10 +30,12 @@
   </ItemGroup>
 
   <Target Name="ValidateLibXrayAar" BeforeTargets="ResolveAndroidTooling">
-    <Error Condition="!Exists('$(DITUNNEL_ANDROID_AWG_ROOT)\arm64-v8a\libditunnel-awg.so')" Text="Соберите Android SOCKS-мост AmneziaWG из runtime/amneziawg и задайте DITUNNEL_ANDROID_AWG_ROOT. Нативные библиотеки хранятся вне Git." />
+    <Error Condition="!Exists('$(DITUNNEL_ANDROID_AWG_ROOT)\$(DiTunnelAndroidAbi)\libditunnel-awg.so')" Text="Соберите Android SOCKS-мост AmneziaWG из runtime/amneziawg и задайте DITUNNEL_ANDROID_AWG_ROOT. Нативные библиотеки хранятся вне Git." />
     <Error
         Condition="!Exists('$(LibXrayAarPath)')"
         Text="libXray.aar v26.11.9 не найден. Задайте LibXrayAarPath или DITUNNEL_LIBXRAY_AAR; ожидаемый SHA-256 указан в eng/android-runtime.json." />
+    <Error Condition="'$(DiTunnelAndroidAbi)' == 'armeabi-v7a' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(LibXrayAarSha256)', '^[0-9a-fA-F]{64}$'))"
+           Text="ARM32 libXray must be prepared from the locked source using scripts/Build-AndroidLibXrayArm32.ps1." />
     <GetFileHash Files="$(LibXrayAarPath)" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="ActualLibXrayAarSha256" />
     </GetFileHash>

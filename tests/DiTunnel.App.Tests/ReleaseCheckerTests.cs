@@ -67,11 +67,14 @@ public sealed class ReleaseCheckerTests
     }
     [Theory]
     [InlineData(ReleaseTarget.WindowsX64, "Di-Tunnel-0.6.1-Setup-x64.exe")]
+    [InlineData(ReleaseTarget.WindowsX86, "Di-Tunnel-0.6.1-Setup-x86.exe")]
     [InlineData(ReleaseTarget.AndroidArm64, "Di-Tunnel-0.6.1-arm64.apk")]
+    [InlineData(ReleaseTarget.AndroidArm32, "Di-Tunnel-0.6.1-arm32.apk")]
     [InlineData(ReleaseTarget.LinuxX64, "Di-Tunnel-0.6.1-linux-amd64.deb")]
     public void Combined061ReleaseOffersEachPlatformItsPackageAndChecksum(ReleaseTarget target, string package)
     {
-        string[] packages = ["Di-Tunnel-0.6.1-Setup-x64.exe", "Di-Tunnel-0.6.1-arm64.apk", "Di-Tunnel-0.6.1-linux-amd64.deb"];
+        string[] packages = ["Di-Tunnel-0.6.1-Setup-x64.exe", "Di-Tunnel-0.6.1-Setup-x86.exe",
+            "Di-Tunnel-0.6.1-arm64.apk", "Di-Tunnel-0.6.1-arm32.apk", "Di-Tunnel-0.6.1-linux-amd64.deb"];
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(new
         {
             tag_name = "v0.6.1", draft = false, prerelease = false,
@@ -84,6 +87,23 @@ public sealed class ReleaseCheckerTests
         Assert.EndsWith("/" + package, release.InstallerUrl);
         Assert.Equal(release.InstallerUrl + ".sha256", release.ChecksumUrl);
         Assert.Null(ReleaseChecker.Parse(json.RootElement, new(0, 6, 1), target).Release);
+    }
+
+    [Theory]
+    [InlineData(ReleaseTarget.WindowsX64, System.Runtime.InteropServices.Architecture.X86, ReleaseTarget.WindowsX86)]
+    [InlineData(ReleaseTarget.AndroidArm64, System.Runtime.InteropServices.Architecture.Arm, ReleaseTarget.AndroidArm32)]
+    [InlineData(ReleaseTarget.WindowsX64, System.Runtime.InteropServices.Architecture.X64, ReleaseTarget.WindowsX64)]
+    [InlineData(ReleaseTarget.AndroidArm64, System.Runtime.InteropServices.Architecture.Arm64, ReleaseTarget.AndroidArm64)]
+    public void PackageTargetUsesProcessArchitecture(ReleaseTarget platform, System.Runtime.InteropServices.Architecture architecture, ReleaseTarget expected)
+        => Assert.Equal(expected, AppPlatform.ResolveUpdateTarget(platform, architecture));
+
+    [Theory]
+    [InlineData(ReleaseTarget.WindowsX86, false)]
+    [InlineData(ReleaseTarget.AndroidArm32, true)]
+    public void Legacy64BitPackagesCannotReplace32BitInstall(ReleaseTarget target, bool android)
+    {
+        using var release = JsonDocument.Parse(JsonSerializer.Serialize(Release("0.8.0", android)));
+        Assert.Null(ReleaseChecker.Parse(release.RootElement, new Version(0, 7, 7), target).Release);
     }
 
     [Theory]

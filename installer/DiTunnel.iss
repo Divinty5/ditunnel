@@ -5,6 +5,13 @@
   #error PublishDir must point to the self-contained Windows publish directory
 #endif
 
+#ifndef AppArchitecture
+  #define AppArchitecture "x64"
+#endif
+#if AppArchitecture != "x64" && AppArchitecture != "x86"
+  #error AppArchitecture must be x64 or x86
+#endif
+
 [Setup]
 AppId={{635B3DC1-565C-4E43-9BAF-22805C13716D}
 AppName=Di-Tunnel
@@ -21,12 +28,17 @@ PrivilegesRequiredOverridesAllowed=commandline
 UsePreviousPrivileges=no
 ShowLanguageDialog=no
 DisableStartupPrompt=yes
+#if AppArchitecture == "x64"
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#else
+; Avoid installing this transitional x86 package over the native x64 installation.
+ArchitecturesAllowed=x86compatible and not x64compatible
+#endif
 MinVersion=10.0.19041
 UninstallDisplayIcon={app}\Di-Tunnel.exe
 OutputDir=..\artifacts\installer
-OutputBaseFilename=Di-Tunnel-{#AppVersion}-Setup-x64
+OutputBaseFilename=Di-Tunnel-{#AppVersion}-Setup-{#AppArchitecture}
 Compression=lzma2/ultra64
 LZMANumBlockThreads=1
 SolidCompression=yes

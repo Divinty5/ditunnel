@@ -8,7 +8,7 @@ internal static class AndroidApkDownload
     private const long MaximumBytes = 512L * 1024 * 1024;
 
     internal static async Task<string> DownloadAsync(HttpClient client, string directory, AppRelease release,
-        IProgress<int>? progress, CancellationToken cancellationToken, TimeSpan? timeout = null)
+        IProgress<int>? progress, CancellationToken cancellationToken, TimeSpan? timeout = null, ReleaseTarget? target = null)
     {
         if (release.InstallerUrl is null || release.ChecksumUrl is null)
             throw new InvalidOperationException("В релизе отсутствуют APK или его SHA-256.");
@@ -17,7 +17,7 @@ internal static class AndroidApkDownload
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout ?? TimeSpan.FromMinutes(10));
         var token = deadline.Token;
-        var fileName = $"Di-Tunnel-{release.VersionLabel}-arm64.apk";
+        var fileName = ReleaseChecker.PackageName(release.VersionLabel, target ?? AppPlatform.Android.UpdateTarget);
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, fileName);
         var checksum = await client.GetStringAsync(release.ChecksumUrl, token).ConfigureAwait(false);

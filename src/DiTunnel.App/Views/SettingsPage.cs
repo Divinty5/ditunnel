@@ -146,7 +146,7 @@ internal static class SettingsPage
                 Save();
             };
             panel.Children.Add(blockAds);
-            panel.Children.Add(Label("Рекламные домены блокируются даже в исключениях РТ. Общие домены Яндекса блокируются, если не добавлены в «Обход выбранных». Реклама с тех же доменов, что и основной контент, может не блокироваться."));
+            panel.Children.Add(Label("Известные рекламные и трекинговые домены блокируются даже в исключениях РТ. Домены общего назначения и CDN не блокируются целиком; для них действуют обычные правила маршрутизации. Реклама с тех же доменов, что и основной контент, может не блокироваться."));
             var killSwitch = killSwitchControl = new CheckBox { Content = L.T("Kill switch: блокировать трафик вне VPN"), IsChecked = UserSettings.Current.KillSwitchEnabled, IsEnabled = vm.Platform.SupportsKillSwitch };
             var allowLan = new CheckBox { Content = L.T("Разрешать локальную сеть при активном kill switch"), IsChecked = UserSettings.Current.AllowLocalNetwork, IsEnabled = vm.Platform.SupportsKillSwitch && UserSettings.Current.KillSwitchEnabled };
             void SaveProtection()

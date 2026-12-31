@@ -103,7 +103,7 @@
   "Не удалось импортировать: некорректная конфигурация AmneziaWG. Нужны секции Interface и Peer одного сервера без командных хуков.": "Import failed: invalid AmneziaWG configuration. Interface and Peer sections for a single server are required, without command hooks.",
   "Настройки": "Settings",
   "Блокировать рекламу и трекеры": "Block ads and trackers",
-  "Рекламные домены блокируются даже в исключениях РТ. Общие домены Яндекса блокируются, если не добавлены в «Обход выбранных». Реклама с тех же доменов, что и основной контент, может не блокироваться.": "Advertising domains are blocked even in split-tunnel exceptions. Shared Yandex domains are blocked unless added to Bypass selected. Ads served from the same domains as regular content may not be blocked.",
+  "Известные рекламные и трекинговые домены блокируются даже в исключениях РТ. Домены общего назначения и CDN не блокируются целиком; для них действуют обычные правила маршрутизации. Реклама с тех же доменов, что и основной контент, может не блокироваться.": "Known advertising and tracking domains are blocked even in split-tunnel exceptions. General-purpose domains and CDNs are not blocked as a whole; normal routing rules apply. Ads served from the same domains as regular content may not be blocked.",
   "Подписки": "Subscriptions",
   "Удалить выбранную подписку и все её серверы?": "Delete the selected subscription and all its servers?",
   "Удалить выбранный сервер?": "Delete the selected server?",

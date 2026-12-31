@@ -1,5 +1,6 @@
 [CmdletBinding()]
-param([string]$EnvironmentRoot)
+param([string]$EnvironmentRoot,
+    [ValidateSet('arm64-v8a', 'x86_64', 'armeabi-v7a')][string[]]$Abi = @('arm64-v8a', 'x86_64'))
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($EnvironmentRoot)) {
@@ -32,7 +33,7 @@ $outputRoot = Join-Path $environmentRoot 'amneziawg/native'
 $variables = @{
     GOTOOLCHAIN='local'; GOCACHE=(Join-Path $repositoryRoot '.tools/go-build-cache')
     GOMODCACHE=(Join-Path $repositoryRoot '.tools/go-mod-cache'); GOPATH=(Join-Path $repositoryRoot '.tools/go-workspace')
-    CGO_ENABLED='1'; GOOS='android'; GOARCH='arm64'; CC=''
+    CGO_ENABLED='1'; GOOS='android'; GOARCH='arm64'; GOARM='7'; CC=''
     CGO_LDFLAGS='-Wl,-z,max-page-size=16384 -Wl,-Bsymbolic'
 }
 $previous = @{}
@@ -43,7 +44,12 @@ try {
     if ($LASTEXITCODE -ne 0 -or $module.Version -ne $manifest.moduleVersion -or $module.Sum -ne $manifest.moduleSum) { throw 'Закреплённая версия ядра AWG не совпала.' }
     & $go mod verify
     if ($LASTEXITCODE -ne 0) { throw 'Проверка зависимостей AmneziaWG не прошла.' }
-    foreach ($target in @(@{Abi='arm64-v8a';Arch='arm64';Triple="aarch64-linux-android$minimumApi"}, @{Abi='x86_64';Arch='amd64';Triple="x86_64-linux-android$minimumApi"})) {
+    $targets = @(
+        @{Abi='arm64-v8a';Arch='arm64';Triple="aarch64-linux-android$minimumApi"},
+        @{Abi='x86_64';Arch='amd64';Triple="x86_64-linux-android$minimumApi"},
+        @{Abi='armeabi-v7a';Arch='arm';Triple="armv7a-linux-androideabi$minimumApi"}
+    )
+    foreach ($target in $targets | Where-Object { $_.Abi -in $Abi }) {
         $env:GOARCH = $target.Arch
         $env:CC = "$(Join-Path $compilerRoot 'clang.exe') --target=$($target.Triple)"
         $directory = Join-Path $outputRoot $target.Abi

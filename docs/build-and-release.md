@@ -16,6 +16,8 @@
 
 ## Windows
 
+Для 32-битного Windows см. [сборку x86](compatibility-32bit.md).
+
 Нужны .NET SDK из global.json, C++ Build Tools x64 и CMake 3.21+ для ShellIcon, Go из manifests и **Inno Setup 6.7+**. Из корня PowerShell:
 
 ```powershell
@@ -27,6 +29,8 @@
 <a id="nav-android"></a>
 
 ## Android
+
+Для ARM32 см. [сборку armeabi-v7a](compatibility-32bit.md). Штатная ARM64-сборка не меняется.
 
 Для сборки в PowerShell нужен подготовленный каталог `$androidRoot` с `dotnet/dotnet.exe` и workload `android`, SDK API 36 и build-tools 36.0.0 в `android-sdk`, нативным мостом AWG в `amneziawg/native` и архивом `libxray/<версия>/libxray-android/libXray.aar`. Версии нативных компонентов заданы в `eng/android-runtime.json`. Также нужны JDK и `python` версии 3.8 или новее в `PATH`. Пакет рассчитан на `android-arm64`, минимум API 27. Окружение можно разместить в игнорируемой папке `.tools/android-build-local`.
 

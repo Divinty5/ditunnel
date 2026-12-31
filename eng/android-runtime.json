@@ -9,7 +9,15 @@
     "abis": [
       "arm64-v8a",
       "x86_64"
-    ]
+    ],
+    "arm32SourceBuild": {
+      "abi": "armeabi-v7a",
+      "goVersion": "go1.27.3",
+      "goArchive": "go1.27.3.windows-amd64.zip",
+      "goUrl": "https://go.dev/dl/go1.27.3.windows-amd64.zip",
+      "goSha256": "f26081f438319757f8a1b46d7d0b2c5ec7583d4038e485e0aa725cfde7885fff",
+      "mobileVersion": "v0.0.0-20261011034528-197770444867"
+    }
   },
   "amneziaWg": {
     "bridgeVersion": "3",
@@ -18,7 +26,8 @@
     "sourceManifest": "eng/amneziawg-runtime.json",
     "abis": [
       "arm64-v8a",
-      "x86_64"
+      "x86_64",
+      "armeabi-v7a"
     ]
   },
   "go": "1.27.1",

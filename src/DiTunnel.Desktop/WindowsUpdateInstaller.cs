@@ -19,7 +19,7 @@ internal sealed class WindowsUpdateInstaller : IUpdateInstaller
         var version = release.VersionLabel;
         var directory = Path.Combine(UserSettings.DataDirectory, "Updates", version);
         Directory.CreateDirectory(directory);
-        var fileName = $"Di-Tunnel-{version}-Setup-x64.exe";
+        var fileName = ReleaseChecker.PackageName(version, AppPlatform.Windows.UpdateTarget);
         var installerPath = Path.Combine(directory, fileName);
         var checksumText = await RetryDownloadAsync(token => Client.GetStringAsync(release.ChecksumUrl, token), cancellationToken);
         string expectedHash;

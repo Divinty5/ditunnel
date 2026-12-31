@@ -627,9 +627,9 @@
     "es": "Los cambios de red se aplican automáticamente al volver a la pantalla principal. El kill switch utiliza reglas específicas de Windows Filtering Platform.",
     "zh-Hans": "返回主界面时会自动应用网络更改。Kill switch 使用专用的 Windows Filtering Platform 规则。"
   },
-  "Advertising domains are blocked even in split-tunnel exceptions. Shared Yandex domains are blocked unless added to Bypass selected. Ads served from the same domains as regular content may not be blocked.": {
-    "es": "Los dominios publicitarios se bloquean incluso en las excepciones de túnel dividido. Los dominios compartidos de Yandex se bloquean salvo si se añaden a Omitir seleccionados. Es posible que no se bloqueen anuncios servidos desde los mismos dominios que el contenido habitual.",
-    "zh-Hans": "即使在分流例外中，也会屏蔽广告域名。Yandex 共享域名会被屏蔽，除非添加到绕过选定项中。与普通内容使用相同域名的广告可能无法屏蔽。"
+  "Known advertising and tracking domains are blocked even in split-tunnel exceptions. General-purpose domains and CDNs are not blocked as a whole; normal routing rules apply. Ads served from the same domains as regular content may not be blocked.": {
+    "es": "Los dominios publicitarios y de seguimiento conocidos se bloquean incluso en las excepciones de túnel dividido. Los dominios de propósito general y las CDN no se bloquean por completo; se aplican las reglas de enrutamiento normales. Es posible que no se bloqueen anuncios servidos desde los mismos dominios que el contenido habitual.",
+    "zh-Hans": "即使在分流例外中，也会屏蔽已知的广告和跟踪域名。通用域名和 CDN 不会被整体屏蔽，而是遵循通常的路由规则。与普通内容使用相同域名的广告可能无法屏蔽。"
   },
   "For complete traffic blocking outside the VPN, use Android system settings: Always-on VPN and Block connections without VPN. The Windows kill switch is unavailable on Android.": {
     "es": "Para bloquear todo el tráfico fuera de la VPN, use los ajustes de Android: VPN siempre activa y bloquear conexiones sin VPN. El kill switch de Windows no está disponible en Android.",
