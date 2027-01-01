@@ -1,0 +1,46 @@
+name: Upload verified desktop packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful Platform packages run ID
+        required: true
+        type: string
+      release_tag:
+        description: Existing version tag (for example v0.7.7-compat.2)
+        required: true
+        type: string
+      draft_release_id:
+        description: Numeric ID of the existing draft release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-assets-${{ inputs.draft_release_id }}
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test release validation
+        run: python3 tests/test_publish_desktop_assets.py
+      - name: Verify and copy desktop artifacts into the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          DRAFT_RELEASE_ID: ${{ inputs.draft_release_id }}
+        run: python3 scripts/Publish-DesktopAssets.py
