@@ -16,17 +16,17 @@ if (-not $CompilerPath) { throw 'Install Inno Setup (https://jrsoftware.org/isdl
 & (Join-Path $PSScriptRoot 'Install-Xray.ps1') -Architecture $Architecture
 & (Join-Path $PSScriptRoot 'Install-CountryGeoIp.ps1')
 & (Join-Path $PSScriptRoot 'Build-AmneziaWG.ps1') -Architecture $Architecture -Test:$Test
-if ($Test -and $Architecture -eq 'x64') { & (Join-Path $PSScriptRoot 'Build-ShellIcon.ps1') -Test }
+if ($Test) { & (Join-Path $PSScriptRoot 'Build-ShellIcon.ps1') -Architecture $Architecture -Test }
 dotnet publish (Join-Path $repositoryRoot 'src\DiTunnel.Desktop\DiTunnel.Desktop.csproj') -c Release -r "win-$Architecture" --self-contained true "-p:PlatformTarget=$Architecture" -p:DebugType=None -p:DebugSymbols=false -o $publishDir
 if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed.' }
 $requiredFiles = @( 'Di-Tunnel.exe', 'Di-Tunnel.NetworkHost.exe', 'Di-Tunnel.NetworkHost.dll', 'Di-Tunnel.NetworkHost.deps.json', 'Di-Tunnel.NetworkHost.runtimeconfig.json', 'Runtime\xray.exe', 'Runtime\wintun.dll', 'Runtime\geoip.dat', 'Runtime\country-geoip.dat', 'Runtime\geosite.dat', 'Runtime\AmneziaWG\ditunnel-awg.exe', 'Runtime\AmneziaWG\ditunnel-awg.exe.sha256', 'Runtime\AmneziaWG\THIRD-PARTY-NOTICES.txt')
-if ($Architecture -eq 'x64') { $requiredFiles += @('DiTunnel.ShellIcon.dll', 'Licenses\ShellIcon\LICENSE-MINHOOK.txt') }
+$requiredFiles += @('DiTunnel.ShellIcon.dll', 'Licenses\ShellIcon\LICENSE-MINHOOK.txt', 'Licenses\ShellIcon\THIRD-PARTY-NOTICES.txt')
 foreach ($required in $requiredFiles) {
     if (-not (Test-Path -LiteralPath (Join-Path $publishDir $required))) { throw "Missing published file: $required" }
 }
 # Inspect the actual PE machine headers; a misleading filename alone is not sufficient.
 $expectedMachine = if ($Architecture -eq 'x86') { 0x014c } else { 0x8664 }
-foreach ($relative in @('Di-Tunnel.exe', 'Di-Tunnel.NetworkHost.exe', 'Runtime\xray.exe', 'Runtime\wintun.dll', 'Runtime\AmneziaWG\ditunnel-awg.exe', 'coreclr.dll', 'libSkiaSharp.dll', 'libHarfBuzzSharp.dll')) {
+foreach ($relative in @('Di-Tunnel.exe', 'Di-Tunnel.NetworkHost.exe', 'Runtime\xray.exe', 'Runtime\wintun.dll', 'Runtime\AmneziaWG\ditunnel-awg.exe', 'coreclr.dll', 'libSkiaSharp.dll', 'libHarfBuzzSharp.dll', 'DiTunnel.ShellIcon.dll')) {
     $stream = [IO.File]::OpenRead((Join-Path $publishDir $relative))
     $reader = [IO.BinaryReader]::new($stream)
     try {

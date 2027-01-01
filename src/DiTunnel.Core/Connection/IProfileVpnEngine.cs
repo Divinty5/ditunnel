@@ -15,7 +15,6 @@ public interface IProfileVpnEngine : IAsyncDisposable
     string NetworkRecoveryReport => "";
     bool HasNetworkJourneyDiagnostics => false;
     string NetworkJourneyReport => "";
-    string FullNetworkJourneyReport => NetworkJourneyReport;
     Task ConnectAsync(ImportedProfile profile, CancellationToken cancellationToken = default);
     Task DisconnectAsync(CancellationToken cancellationToken = default);
     async Task SwitchAsync(ImportedProfile profile, CancellationToken cancellationToken = default)

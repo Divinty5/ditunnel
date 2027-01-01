@@ -293,14 +293,15 @@ internal static class SettingsPage
                     catch { status.Text = L.T("Не удалось скопировать отчёт."); }
                 }));
             }
-            if (vm.HasNetworkJourneyDiagnostics)
+            var windowsJournal = vm.Platform.ReleaseTarget is ReleaseTarget.WindowsX64 or ReleaseTarget.WindowsX86;
+            if (vm.HasNetworkJourneyDiagnostics || windowsJournal)
             {
                 if (App.ReadPreviousExitReport is null) BeginSection("Диагностика");
-                async Task CopyNetworkJournal(bool full)
+                async Task CopyNetworkJournal()
                 {
                     try
                     {
-                        var report = full ? vm.FullNetworkJourneyDiagnosticText : vm.NetworkJourneyDiagnosticText;
+                        var report = windowsJournal ? await Task.Run(() => Diagnostics.NetworkJournal()) : vm.NetworkJourneyDiagnosticText;
                         if (string.IsNullOrWhiteSpace(report)) { status.Text = L.T("Сетевой журнал недоступен."); return; }
                         var clipboard = TopLevel.GetTopLevel(owner)?.Clipboard;
                         if (clipboard is null || !await DiagnosticClipboard.CopyAsync(clipboard, L.T(report)))
@@ -309,8 +310,7 @@ internal static class SettingsPage
                     }
                     catch { status.Text = L.T("Не удалось скопировать отчёт."); }
                 }
-                panel.Children.Add(AsyncButton("⧉ Сетевой журнал", () => CopyNetworkJournal(false)));
-                panel.Children.Add(AsyncButton("⧉ Полный сетевой журнал", () => CopyNetworkJournal(true)));
+                panel.Children.Add(AsyncButton("⧉ Сетевой журнал", CopyNetworkJournal));
             }
             var export = Button("Выгрузить журналы…", async () =>
             {
@@ -335,8 +335,8 @@ internal static class SettingsPage
             openLogs.Margin = new Thickness(0, 0, 8, 6); serviceActions.Children.Add(openLogs);
             if (!OperatingSystem.IsAndroid())
             {
-                if (App.ReadPreviousExitReport is null) BeginSection("Диагностика");
-                panel.Children.Add(serviceActions);
+                if (App.ReadPreviousExitReport is null && !windowsJournal && !vm.HasNetworkJourneyDiagnostics) BeginSection("Диагностика");
+                if (!windowsJournal) panel.Children.Add(serviceActions);
                 if (vm.CanRestoreNetwork)
                     panel.Children.Add(AsyncButton("Восстановить доступ к сети", async () =>
                     {
@@ -348,7 +348,7 @@ internal static class SettingsPage
                         }
                         catch { status.Text = L.T("Не удалось восстановить сеть. Повторите с правами администратора."); }
                     }));
-                panel.Children.Add(Label("Экспорт содержит отчёт об ошибках и события сети, без подписок, ключей и конфигураций."));
+                panel.Children.Add(Label(windowsJournal ? "Отчёты не содержат подписок, ключей и конфигураций." : "Экспорт содержит отчёт об ошибках и события сети, без подписок, ключей и конфигураций."));
             }
             BeginSection("Обновления");
             var automaticUpdates = new CheckBox { Content = L.T("Автоматически скачивать и устанавливать обновления"), IsChecked = UserSettings.Current.InstallUpdatesAutomatically };

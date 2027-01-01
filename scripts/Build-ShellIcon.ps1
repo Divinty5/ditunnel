@@ -1,14 +1,16 @@
 [CmdletBinding()]
-param([switch]$Test)
+param([switch]$Test, [ValidateSet('x64', 'x86')][string]$Architecture = 'x64')
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
-$buildDirectory = Join-Path $repositoryRoot '.tools\shell-icon\Release'
+$buildDirectory = Join-Path $repositoryRoot ".tools\shell-icon\$Architecture\Release"
 $sourceDirectory = Join-Path $repositoryRoot 'src\DiTunnel.ShellIcon'
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path -LiteralPath $vswhere)) { throw 'Install Visual Studio C++ Build Tools and CMake to build the Windows taskbar component.' }
 $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-if (-not $visualStudio) { throw 'Visual Studio x64 C++ build tools were not found.' }
-$vcvars = Join-Path $visualStudio 'VC\Auxiliary\Build\vcvars64.bat'
+if (-not $visualStudio) { throw 'Visual Studio x86/x64 C++ build tools were not found.' }
+# Keep separate CMake caches and use the matching target toolchain.
+$vcvars = Join-Path $visualStudio 'VC\Auxiliary\Build\vcvarsall.bat'
+$vcvarsArchitecture = if ($Architecture -eq 'x86') { 'x64_x86' } else { 'x64' }
 $cmake = (Get-Command cmake.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 if (-not $cmake) {
     $cmake = Join-Path $visualStudio 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
@@ -21,9 +23,9 @@ $testOption = if ($Test) { 'ON' } else { 'OFF' }
 $batch = Join-Path $buildDirectory 'build.cmd'
 @"
 @echo off
-call "$vcvars" >nul
+call "$vcvars" $vcvarsArchitecture >nul
 if errorlevel 1 exit /b 1
-"$cmake" -S "$sourceDirectory" -B "$buildDirectory" -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release -DDITUNNEL_SHELL_TESTS=$testOption
+"$cmake" -S "$sourceDirectory" -B "$buildDirectory" -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release -DDITUNNEL_SHELL_TESTS=$testOption -DDITUNNEL_SHELL_ARCH=$Architecture
 if errorlevel 1 exit /b 1
 "$cmake" --build "$buildDirectory"
 if errorlevel 1 exit /b 1

@@ -20,16 +20,10 @@ internal static class WindowsShellSymbols
     }
 
     private static readonly SemaphoreSlim ResolverLock = new(1);
-    private static readonly string[] Names =
-    [
-        "?GetAppID@CTaskGroup@@UEAAPEBGXZ",
-        "?GetNumItems@CTaskGroup@@UEAAHXZ",
-        "?GetShortcutIDList@CTaskGroup@@UEAAPEBU_ITEMIDLIST_ABSOLUTE@@XZ",
-        "?GetIconResource@CTaskGroup@@UEAAPEBGXZ"
-    ];
-
     internal static async Task<(uint ProcessId, Symbols Value)> ResolveAsync(CancellationToken cancellation)
     {
+        if (!WindowsShellSymbolAbi.SupportsArchitecture(RuntimeInformation.ProcessArchitecture, RuntimeInformation.OSArchitecture))
+            throw new NotSupportedException("The shell and client must have matching native architecture.");
         var window = FindWindow("Shell_TrayWnd", null);
         GetWindowThreadProcessId(window, out var pid);
         if (pid == 0) throw new InvalidOperationException("The taskbar is not available.");
@@ -40,7 +34,10 @@ internal static class WindowsShellSymbols
         var modules = process.Modules.Cast<ProcessModule>().ToArray();
         // ExplorerPatcher exports the functions; no download or PDB is needed.
         if (modules.Any(module => module.ModuleName.StartsWith("ep_taskbar.", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (RuntimeInformation.ProcessArchitecture != Architecture.X64) throw new NotSupportedException("ExplorerPatcher is not supported on x86.");
             return (pid, new Symbols { Version = 1 });
+        }
         var modern = modules.FirstOrDefault(module => string.Equals(module.ModuleName, "taskbar.dll", StringComparison.OrdinalIgnoreCase));
         var image = modern?.FileName ?? explorer;
         var expected = modern is null ? explorer : Path.Combine(Environment.SystemDirectory, "taskbar.dll");
@@ -56,7 +53,9 @@ internal static class WindowsShellSymbols
         using var stream = File.OpenRead(image);
         using var reader = new PEReader(stream);
         var headers = reader.PEHeaders;
-        if (headers.CoffHeader.Machine != Machine.Amd64) throw new NotSupportedException("The shell is not x64.");
+        var machine = RuntimeInformation.ProcessArchitecture == Architecture.X86 ? Machine.I386 : Machine.Amd64;
+        if (headers.CoffHeader.Machine != machine) throw new NotSupportedException("The shell and client machine types differ.");
+        _ = WindowsShellSymbolAbi.GetSymbolNames(machine, kind);
         var codeView = reader.ReadCodeViewDebugDirectoryData(reader.ReadDebugDirectory().Single(entry => entry.Type == DebugDirectoryEntryType.CodeView));
         var name = Path.GetFileName(codeView.Path);
         if (!string.Equals(name, "taskbar.pdb", StringComparison.OrdinalIgnoreCase) &&
@@ -149,9 +148,7 @@ internal static class WindowsShellSymbols
             {
                 var loaded = SymLoadModuleEx(session, 0, image, "DiTunnelShell", 0x10000000, 0, 0, 0);
                 if (loaded == 0) throw new Win32Exception();
-                var names = Names.Append(kind == 1
-                    ? "?GetIcon@CTaskBtnGroup@@UEAAJPEAUITaskItem@@PEAPEAUHICON__@@@Z"
-                    : "?_DrawRegularButton@CTaskBtnGroup@@AEAAXPEAUHDC__@@AEBUBUTTONRENDERINFO@@@Z");
+                var names = WindowsShellSymbolAbi.GetSymbolNames(headers.CoffHeader.Machine, kind);
                 var rvas = new List<uint>();
                 var info = Marshal.AllocHGlobal(88 + 2048);
                 try
@@ -189,4 +186,38 @@ internal static class WindowsShellSymbols
     [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SymFromName(nint session, string name, nint symbol);
     [DllImport("dbghelp.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SymCleanup(nint session);
+}
+
+// Architecture and symbol selection are pure, and can be tested without Windows.
+internal static class WindowsShellSymbolAbi
+{
+    private static readonly string[] NamesX64 =
+    [
+        "?GetAppID@CTaskGroup@@UEAAPEBGXZ",
+        "?GetNumItems@CTaskGroup@@UEAAHXZ",
+        "?GetShortcutIDList@CTaskGroup@@UEAAPEBU_ITEMIDLIST_ABSOLUTE@@XZ",
+        "?GetIconResource@CTaskGroup@@UEAAPEBGXZ"
+    ];
+
+    // Exact public symbols observed in the Microsoft Explorer x86 PDB for
+    // Windows 10 19041.7940. Never use a symbol with a different calling convention.
+    private static readonly string[] NamesX86 =
+    [
+        "?GetAppID@CTaskGroup@@UAGPBGXZ",
+        "?GetNumItems@CTaskGroup@@UAGHXZ",
+        "?GetShortcutIDList@CTaskGroup@@UAGPBU_ITEMIDLIST_ABSOLUTE@@XZ",
+        "?GetIconResource@CTaskGroup@@UAGPBGXZ",
+        "?_DrawRegularButton@CTaskBtnGroup@@AAEXPAUHDC__@@ABUBUTTONRENDERINFO@@@Z"
+    ];
+
+    internal static bool SupportsArchitecture(Architecture process, Architecture os) =>
+        process == Architecture.X64 && os == Architecture.X64 || process == Architecture.X86 && os == Architecture.X86;
+
+    internal static string[] GetSymbolNames(Machine machine, uint kind) => (machine, kind) switch
+    {
+        (Machine.I386, 2) => [.. NamesX86],
+        (Machine.Amd64, 1) => [.. NamesX64, "?GetIcon@CTaskBtnGroup@@UEAAJPEAUITaskItem@@PEAPEAUHICON__@@@Z"],
+        (Machine.Amd64, 2) => [.. NamesX64, "?_DrawRegularButton@CTaskBtnGroup@@AEAAXPEAUHDC__@@AEBUBUTTONRENDERINFO@@@Z"],
+        _ => throw new NotSupportedException("Unsupported taskbar ABI.")
+    };
 }

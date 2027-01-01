@@ -10,7 +10,31 @@
 typedef const wchar_t* (WINAPI *GET_ID)(void*);
 typedef int (WINAPI *GET_COUNT)(void*);
 typedef void* (WINAPI *GET_SHORTCUT)(void*);
+// The x86 Microsoft PDB declares the four virtual ITaskGroup methods as
+// __stdcall (UAG) and the private draw method as __thiscall (AAE).
+// Adapt the latter with a fastcall shim: ECX carries this, EDX is ignored,
+// and the two remaining arguments and stack cleanup match __thiscall.
+#if defined(_M_IX86)
+#pragma comment(linker, "/EXPORT:DiTunnelShellAttach=_DiTunnelShellAttach@12")
+#pragma comment(linker, "/EXPORT:DiTunnelShellDetach=_DiTunnelShellDetach@4")
+#pragma comment(linker, "/EXPORT:DiTunnelShellHook=_DiTunnelShellHook@12")
+#ifdef DITUNNEL_SHELL_TESTS
+#pragma comment(linker, "/EXPORT:DiTunnelShellSelfTest=_DiTunnelShellSelfTest@4")
+#endif
+#define DRAW_CC __fastcall
+#define DRAW_PARAMS void* group, void* ignored_edx, void* dc, void* info
+#define DRAW_IGNORE_EDX (void)ignored_edx
+#define DRAW_CALL(target, group, dc, info) target(group, NULL, dc, info)
+typedef void (__fastcall *DRAW_ICON)(void*,void*,void*,void*);
+#elif defined(_M_X64)
+#define DRAW_CC WINAPI
+#define DRAW_PARAMS void* group, void* dc, void* info
+#define DRAW_IGNORE_EDX ((void)0)
+#define DRAW_CALL(target, group, dc, info) target(group, dc, info)
 typedef void (WINAPI *DRAW_ICON)(void*,void*,void*);
+#else
+#error Unsupported taskbar component architecture
+#endif
 typedef HRESULT (WINAPI *GET_ICON)(void*,void*,HICON*);
 static HMODULE self, server_reference;
 static GET_ID get_id, original_resource;
@@ -57,10 +81,11 @@ static const wchar_t* WINAPI resource_hook(void* group)
     InterlockedDecrement(&active);
     return result;
 }
-static void WINAPI draw_hook(void* group,void* dc,void* info)
+static void DRAW_CC draw_hook(DRAW_PARAMS)
 {
+    DRAW_IGNORE_EDX;
     InterlockedIncrement(&active); ++drawing;
-    original_draw(group,dc,info);
+    DRAW_CALL(original_draw,group,dc,info);
     --drawing; InterlockedDecrement(&active);
 }
 static HRESULT WINAPI get_icon_hook(void* group,void* item,HICON* icon)
@@ -137,6 +162,11 @@ static BOOL validate_symbols(HMODULE module,const SHELL_SYMBOLS* symbols)
     const IMAGE_DOS_HEADER* dos=(const IMAGE_DOS_HEADER*)module;
     const IMAGE_NT_HEADERS* nt=(const IMAGE_NT_HEADERS*)((BYTE*)module+dos->e_lfanew);
     const DWORD* rvas=&symbols->app_id;
+#if defined(_M_IX86)
+    if(nt->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386)return FALSE;
+#else
+    if(nt->FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64)return FALSE;
+#endif
     if(symbols->version!=SHELL_PROTOCOL || nt->FileHeader.TimeDateStamp!=symbols->timestamp ||
         nt->OptionalHeader.SizeOfImage!=symbols->image_size)return FALSE;
     for(int i=0;i<5;i++)if(!executable_rva(module,rvas[i]))return FALSE;
@@ -156,6 +186,10 @@ static DWORD install_for_shell(HWND client,int requested_mode,const SHELL_SYMBOL
         if(_wcsicmp(name,L"taskbar.dll")==0){platform=modules[i];kind=1;}
     }
     if(!platform){platform=GetModuleHandleW(NULL);kind=2;}
+#if defined(_M_IX86)
+    // Only the classic Windows 10 shell has verified x86 symbol/ABI support.
+    if(kind!=2)return ERROR_NOT_SUPPORTED;
+#endif
     if(kind==0)
     {
         shortcut=(LPVOID)GetProcAddress(platform,"?GetShortcutIDList@CTaskGroup@@UEAAPEBU_ITEMIDLIST_ABSOLUTE@@XZ");
@@ -220,6 +254,10 @@ __declspec(dllexport) LRESULT CALLBACK DiTunnelShellHook(int code,WPARAM wparam,
 }
 __declspec(dllexport) DWORD WINAPI DiTunnelShellAttach(HWND client,int requested_mode,const SHELL_SYMBOLS* symbols)
 {
+#if defined(_M_IX86)
+    BOOL wow64=FALSE;
+    if(!IsWow64Process(GetCurrentProcess(),&wow64) || wow64)return ERROR_NOT_SUPPORTED;
+#endif
     DWORD pid=0,current_pid=0;HWND shell=FindWindowW(L"Shell_TrayWnd",NULL);
     DWORD thread=GetWindowThreadProcessId(shell,&pid);
     GetWindowThreadProcessId(client,&current_pid);

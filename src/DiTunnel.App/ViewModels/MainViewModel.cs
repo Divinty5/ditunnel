@@ -110,7 +110,6 @@ public sealed partial class MainViewModel : ViewModelBase
         .Where(text => !string.IsNullOrWhiteSpace(text)));
     public bool HasNetworkJourneyDiagnostics => engine?.HasNetworkJourneyDiagnostics == true;
     public string NetworkJourneyDiagnosticText => engine?.NetworkJourneyReport ?? "";
-    public string FullNetworkJourneyDiagnosticText => engine?.FullNetworkJourneyReport ?? "";
     public string DisplayNotice => IsSubscriptionExhausted ? SubscriptionAccess.ExhaustedMessage : Notice.Split('\n', 2)[0];
     partial void OnNoticeChanged(string value)
     {

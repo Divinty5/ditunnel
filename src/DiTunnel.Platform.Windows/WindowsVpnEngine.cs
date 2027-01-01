@@ -202,11 +202,14 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         finally { connectionAttemptRunning = false; attemptHistory = null; }
     }
 
+    private static string StageLogPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiTunnel", "last-network.log");
+
     private async Task ConnectCoreAsync(ImportedProfile profile, CancellationToken cancellationToken, bool preserveKillSwitch,
         IPAddress? knownServerAddress, SplitRoutePlan? transitionRoutes, bool recoveryAttempt = false)
     {
         await gate.WaitAsync(cancellationToken);
         var attemptWatch = Stopwatch.StartNew();
+        var logStarted = false;
         try
         {
             if (host is { HasExited: true }) await StopCoreAsync();
@@ -267,12 +270,14 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             if (protection is not null && policy.Mode != SplitTunnelMode.ProxyAll && policy.Processes.Count > 0)
                 protection = protection with { DirectProxyApplicationPath = runtime };
             monitor = MonitorAsync(host, ready, protection, killSwitchReadyPath, protectionGeneration);
+            logStarted = true;
             await ready.Task.WaitAsync(timeout.Token);
             var handshake = await host.WaitHandshakeAsync(timeout.Token);
             var verified = DesktopAwgDiagnostics.Attach(await host.ProbeActiveAsync(timeout.Token), null, handshake);
             if (!verified.IsDeferred) ConnectionAttempts.RequireVerified(verified);
             verified = attemptHistory?.Record(verified, connectionAttempt) ?? verified;
             delayMilliseconds = verified.Milliseconds;
+            await AppendDiagnosticAsync(StageLogPath, verified.Diagnostics?.ProfileConfirmed == true ? "PROBE_RESULT_CONFIRMED" : "PROBE_RESULT_UNCONFIRMED");
             try { File.Delete(Path.Combine(sessionDirectory!, "preserve-kill-switch")); } catch (IOException) { }
             Publish(VpnConnectionState.Connected, verified.Diagnostics?.ProfileConfirmed == true ? "VPN подключён." : "Туннель запущен. Проверка через туннель недоступна.", verified);
         }
@@ -283,6 +288,13 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
             result = attemptHistory?.Record(result, connectionAttempt) ?? result;
             await StopCoreAsync();
             var cancelled = error is OperationCanceledException && cancellationToken.IsCancellationRequested;
+            if (logStarted) await AppendDiagnosticAsync(StageLogPath, "PROBE_RESULT_" + (cancelled ? "CANCELLED" : result.Diagnostics?.ErrorType switch
+            {
+                "Timeout" => "TIMEOUT", "Tls" => "TLS", "Dns" => "DNS", "Connection" => "CONNECTION",
+                "Offline" => "OFFLINE", "ControlService" => "CONTROL_SERVICE", "Runtime" => "RUNTIME",
+                "ServiceStopped" => "SERVICE_STOPPED", "Configuration" => "CONFIGURATION", "Permission" => "PERMISSION",
+                _ => "OTHER"
+            }));
             var recovering = recoveryAttempt && !cancelled;
             Publish(cancelled ? VpnConnectionState.Disconnected : recovering ? VpnConnectionState.Reconnecting : VpnConnectionState.Error,
                 cancelled ? "Подключение отменено."
@@ -383,7 +395,7 @@ public sealed class WindowsVpnEngine : IProfileVpnEngine
         var probeWarning = false;
         var wasConnected = false;
         var recoveryReason = VpnRecoveryReason.None;
-        var logPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiTunnel", "last-network.log");
+        var logPath = StageLogPath;
         try
         {
             var archive = Path.Combine(Path.GetDirectoryName(logPath)!, "logs");

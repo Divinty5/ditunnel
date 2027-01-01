@@ -793,6 +793,42 @@ public sealed class SettingsAndRefreshTests
             ["com.vkontakte.android", "com.vk.vkvideo", "ru.oneme.app", "ru.ok.android", "ru.vk.store"],
             ApplicationSelectionPresets.Select(SplitTunnelMode.BypassSelected, installed));
     }
+    [Fact] public void WindowsNetworkJournalMergesAndLimitsSanitizedEntries()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var history = Path.Combine(dir, "logs"); Directory.CreateDirectory(history);
+        var now = DateTimeOffset.UtcNow;
+        string Line(DateTimeOffset time, string code) => $"{time:O} {code}";
+        var latest = Line(now.AddSeconds(-1), "PROBE_RESULT_TIMEOUT");
+        try
+        {
+            var archive = Path.Combine(history, "network-test.log");
+            File.WriteAllLines(archive, Enumerable.Range(1, 100).Select(i => Line(now.AddSeconds(-200 + i), "STAGE_PROBE"))
+                .Concat([latest, Line(now.AddDays(-4), "ERROR_STALE")]));
+            File.WriteAllLines(Path.Combine(dir, "last-network.log"), [latest, Line(now, "STOPPED"),
+                Line(now, "SPLIT_ADDRESS_1.2.3.4"), Line(now, "ERROR_IP 1.2.3.4"), Line(now, "https://example.test/secret"),
+                "invalid-time CONNECTED", Line(now.AddHours(1), "ERROR_FUTURE")]);
+            File.WriteAllText(Path.Combine(dir, "last-xray.log"), Line(now, "secret"));
+            File.WriteAllText(Path.Combine(dir, "profiles.dat"), "secret");
+            var report = Diagnostics.NetworkJournal(dir, now);
+            Assert.Contains("102 событий", report);
+            Assert.Contains("Показаны последние 96 событий.", report);
+            Assert.Equal(1, report.Split("PROBE_RESULT_TIMEOUT").Length - 1);
+            Assert.EndsWith("STOPPED", report);
+            Assert.DoesNotContain("1.2.3.4", report);
+            Assert.DoesNotContain("secret", report);
+            Assert.DoesNotContain("ERROR_STALE", report);
+            Assert.DoesNotContain("ERROR_FUTURE", report);
+            Assert.DoesNotContain("CONNECTED", report);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact] public void WindowsNetworkJournalWithoutHistoryIsUnavailable()
+    {
+        Assert.Empty(Diagnostics.NetworkJournal(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))));
+    }
+
     [Fact] public void DiagnosticsExportsOnlySanitizedNetworkEvents()
     {
         var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);

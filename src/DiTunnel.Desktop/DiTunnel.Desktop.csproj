@@ -26,9 +26,9 @@
 
   <ItemGroup>
     <Content Include="..\..\.tools\amneziawg\1\windows-$(DiTunnelWindowsArchitecture)\*" Link="Runtime\AmneziaWG\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Condition="'$(DiTunnelWindowsArchitecture)' == 'x64'" Include="..\..\.tools\shell-icon\Release\DiTunnel.ShellIcon.dll" Link="DiTunnel.ShellIcon.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Condition="'$(DiTunnelWindowsArchitecture)' == 'x64'" Include="..\..\.tools\shell-icon\Release\LICENSE-MINHOOK.txt" Link="Licenses\ShellIcon\LICENSE-MINHOOK.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Condition="'$(DiTunnelWindowsArchitecture)' == 'x64'" Include="..\..\.tools\shell-icon\Release\THIRD-PARTY-NOTICES.txt" Link="Licenses\ShellIcon\THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\.tools\shell-icon\$(DiTunnelWindowsArchitecture)\Release\DiTunnel.ShellIcon.dll" Link="DiTunnel.ShellIcon.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\.tools\shell-icon\$(DiTunnelWindowsArchitecture)\Release\LICENSE-MINHOOK.txt" Link="Licenses\ShellIcon\LICENSE-MINHOOK.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\.tools\shell-icon\$(DiTunnelWindowsArchitecture)\Release\THIRD-PARTY-NOTICES.txt" Link="Licenses\ShellIcon\THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\.tools\country-geoip\202612232203\geoip.dat" Link="Runtime\country-geoip.dat" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\third-party\country-geoip-notices.txt" Link="Licenses\country-geoip-notices.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\third-party\licenses\country-geoip-GPL-3.0.txt" Link="Licenses\country-geoip-GPL-3.0.txt" CopyToOutputDirectory="PreserveNewest" />
@@ -47,8 +47,8 @@
     </ItemGroup>
     <Copy SourceFiles="@(NetworkHostFiles)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
   </Target>
-  <Target Name="BuildShellIcon" BeforeTargets="PrepareForBuild" Condition="'$(OS)' == 'Windows_NT' and '$(DiTunnelWindowsArchitecture)' == 'x64'">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\scripts\Build-ShellIcon.ps1&quot;" />
+  <Target Name="BuildShellIcon" BeforeTargets="PrepareForBuild" Condition="'$(OS)' == 'Windows_NT'">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\scripts\Build-ShellIcon.ps1&quot; -Architecture $(DiTunnelWindowsArchitecture)" />
   </Target>
   <Target Name="PublishNetworkHost" AfterTargets="Publish">
     <MSBuild Projects="..\DiTunnel.NetworkHost\DiTunnel.NetworkHost.csproj" Targets="Publish"

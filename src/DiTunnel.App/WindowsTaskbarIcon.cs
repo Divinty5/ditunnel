@@ -41,7 +41,7 @@ internal sealed class WindowsTaskbarIcon : IDisposable
     private void Opened(object? sender, EventArgs args)
     {
         if (disposed || !enableShellHook || worker is not null ||
-            RuntimeInformation.ProcessArchitecture != Architecture.X64) return;
+            !WindowsShellSymbolAbi.SupportsArchitecture(RuntimeInformation.ProcessArchitecture, RuntimeInformation.OSArchitecture)) return;
         handle = window.TryGetPlatformHandle()?.Handle ?? 0;
         if (handle == 0) return;
         var hwnd = handle;
@@ -173,9 +173,9 @@ internal sealed class WindowsTaskbarIcon : IDisposable
         // Never join the shell worker on the UI thread. The existing native
         // watchdog handles a destroyed HWND or process exit.
     }
-    [DllImport("DiTunnel.ShellIcon.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
+    [DllImport("DiTunnel.ShellIcon.dll", ExactSpelling = true), DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     private static extern uint DiTunnelShellAttach(nint window, int mode, ref WindowsShellSymbols.Symbols symbols);
-    [DllImport("DiTunnel.ShellIcon.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
+    [DllImport("DiTunnel.ShellIcon.dll", ExactSpelling = true), DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     private static extern uint DiTunnelShellDetach(nint window);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SetCurrentProcessExplicitAppUserModelID(string applicationId);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern void SHChangeNotify(uint eventId, uint flags, string item, nint other);

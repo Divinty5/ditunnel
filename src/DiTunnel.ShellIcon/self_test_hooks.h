@@ -6,10 +6,12 @@ __declspec(noinline) static void* WINAPI test_shortcut(void* group){return ((TES
 __declspec(noinline) static const wchar_t* WINAPI test_resource(void* group){(void)group;return L"test.ico";}
 static void* test_result;
 static const wchar_t* resource_result;
-__declspec(noinline) static void WINAPI test_draw(void* group,void* dc,void* info)
-{(void)dc;(void)info;test_result=test_shortcut(group);resource_result=test_resource(group);}
+static void* dc_result;
+static void* info_result;
+__declspec(noinline) static void DRAW_CC test_draw(DRAW_PARAMS)
+{DRAW_IGNORE_EDX;dc_result=dc;info_result=info;test_result=test_shortcut(group);resource_result=test_resource(group);}
 __declspec(noinline) static HRESULT WINAPI test_get_icon(void* group,void* item,HICON* icon)
-{(void)item;(void)icon;test_draw(group,0,0);return S_FALSE;}
+{(void)item;(void)icon;DRAW_CALL(test_draw,group,(void*)41,(void*)42);return S_FALSE;}
 __declspec(dllexport) DWORD WINAPI DiTunnelShellSelfTest(HWND client)
 {
     TEST_GROUP mine={L"DiVintyInteractive.DiTunnel",1,(void*)11},foreign={L"Other.Application",1,(void*)22},idle={L"DiVintyInteractive.DiTunnel",0,(void*)33};
@@ -19,17 +21,18 @@ __declspec(dllexport) DWORD WINAPI DiTunnelShellSelfTest(HWND client)
         DWORD result=install_hooks((LPVOID)test_shortcut,modern?(LPVOID)test_get_icon:(LPVOID)test_draw,test_id,test_count,(LPVOID)test_resource,modern);
         if(result)return result;
         if(test_shortcut(&mine)!=(void*)11 || !test_resource(&mine))result=1;
-        if(modern){if(test_get_icon(&mine,0,0)!=S_FALSE)result=7;}else test_draw(&mine,0,0);
+        if(modern){if(test_get_icon(&mine,0,0)!=S_FALSE)result=7;}else DRAW_CALL(test_draw,&mine,(void*)41,(void*)42);
         if(test_result!=NULL || resource_result!=NULL)result=2;
-        if(modern)test_get_icon(&foreign,0,0);else test_draw(&foreign,0,0);
+        if(dc_result!=(void*)41 || info_result!=(void*)42)result=16;
+        if(modern)test_get_icon(&foreign,0,0);else DRAW_CALL(test_draw,&foreign,0,0);
         if(test_result!=(void*)22 || !resource_result)result=3;
-        if(modern)test_get_icon(&idle,0,0);else test_draw(&idle,0,0);
+        if(modern)test_get_icon(&idle,0,0);else DRAW_CALL(test_draw,&idle,0,0);
         if(test_result!=(void*)33 || !resource_result)result=4;
         RemovePropW(client,SHELL_MODE_PROPERTY);
-        if(modern)test_get_icon(&mine,0,0);else test_draw(&mine,0,0);
+        if(modern)test_get_icon(&mine,0,0);else DRAW_CALL(test_draw,&mine,(void*)41,(void*)42);
         if(test_result!=(void*)11 || !resource_result)result=8;
         if(!remove_hooks())return 9;owner=NULL;owner_pid=0;
-        test_draw(&mine,0,0);if(test_result!=(void*)11)result=5;
+        DRAW_CALL(test_draw,&mine,(void*)41,(void*)42);if(test_result!=(void*)11)result=5;
         if(installed || active || drawing)result=6;
         if(result)return result;
     }

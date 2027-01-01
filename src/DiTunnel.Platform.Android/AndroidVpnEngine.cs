@@ -72,7 +72,6 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     public string NetworkRecoveryReport => networkRecovery.Report;
     public bool HasNetworkJourneyDiagnostics => true;
     public string NetworkJourneyReport => journey.Report(AndroidNetworkJourney.PathFor(context, service: true), 48);
-    public string FullNetworkJourneyReport => journey.Report(AndroidNetworkJourney.PathFor(context, service: true));
     public event EventHandler<VpnStatus>? StatusChanged;
     // Owned by the foreground control service, independently of an Activity. A fresh
     // native process is started explicitly; Sticky restart is only the OS fallback.

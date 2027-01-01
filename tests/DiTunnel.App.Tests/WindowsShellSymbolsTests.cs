@@ -42,6 +42,21 @@ public class WindowsShellSymbolsTests
     }
 
     [Fact]
+    public void X86UsesExactClassicShellSymbolsAndRejectsCrossArchitecture()
+    {
+        Assert.True(WindowsShellSymbolAbi.SupportsArchitecture(Architecture.X86, Architecture.X86));
+        Assert.True(WindowsShellSymbolAbi.SupportsArchitecture(Architecture.X64, Architecture.X64));
+        Assert.False(WindowsShellSymbolAbi.SupportsArchitecture(Architecture.X86, Architecture.X64));
+        Assert.False(WindowsShellSymbolAbi.SupportsArchitecture(Architecture.Arm64, Architecture.Arm64));
+        var x86 = WindowsShellSymbolAbi.GetSymbolNames(Machine.I386, 2);
+        Assert.Equal(5, x86.Length);
+        Assert.All(x86.Take(4), symbol => Assert.Contains("@@UAG", symbol));
+        Assert.Contains("@@AAEX", x86[4]);
+        Assert.NotEqual(x86, WindowsShellSymbolAbi.GetSymbolNames(Machine.Amd64, 2));
+        Assert.Throws<NotSupportedException>(() => WindowsShellSymbolAbi.GetSymbolNames(Machine.I386, 1));
+    }
+
+    [Fact]
     public void PayloadHasTheNativeFixedWidthLayout()
     {
         if (!OperatingSystem.IsWindows()) return;
