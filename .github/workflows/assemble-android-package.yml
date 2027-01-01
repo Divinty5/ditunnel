@@ -1,0 +1,49 @@
+name: Assemble signed Android package
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag
+        required: true
+        type: string
+      draft_release_id:
+        description: Numeric ID of existing draft release
+        required: true
+        type: string
+      architecture:
+        description: Architecture of locally signed APK
+        required: true
+        type: choice
+        options: [arm64, arm32]
+      apk_sha256:
+        description: SHA-256 of original locally signed APK
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-assets-${{ inputs.draft_release_id }}
+  cancel-in-progress: false
+
+jobs:
+  assemble:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reassemble, verify and clean temporary assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          DRAFT_RELEASE_ID: ${{ inputs.draft_release_id }}
+          APK_ARCH: ${{ inputs.architecture }}
+          APK_SHA256: ${{ inputs.apk_sha256 }}
+        run: python3 scripts/Join-AndroidReleaseChunks.py
