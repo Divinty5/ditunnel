@@ -26,17 +26,34 @@ const maxPayload = int64(1024 * 1024 * 1024)
 var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)?$`)
 
 type metadata struct {
-	Version string `json:"version"`
-	Package string `json:"package"`
-	SHA256  string `json:"sha256"`
-	Size    int64  `json:"size"`
+	Version        string `json:"version"`
+	Package        string `json:"package"`
+	SHA256         string `json:"sha256"`
+	Size           int64  `json:"size"`
+	PackageVersion string `json:"packageVersion,omitempty"`
 }
 
 func (meta metadata) debianVersion() string {
+	if meta.PackageVersion != "" {
+		return meta.PackageVersion
+	}
 	if strings.Contains(meta.Version, "-") {
 		return meta.Version + "-1"
 	}
 	return meta.Version
+}
+
+func (meta metadata) validPackageVersion() bool {
+	if meta.PackageVersion == "" {
+		return true
+	} // historical installers
+	base, suffix, found := strings.Cut(meta.Version, "-")
+	tail := ""
+	if found {
+		tail = "+" + strings.ReplaceAll(suffix, "-", "+")
+	}
+	match := `^1:` + regexp.QuoteMeta(base) + `-[1-9][0-9]*` + regexp.QuoteMeta(tail) + `$`
+	return regexp.MustCompile(match).MatchString(meta.PackageVersion)
 }
 
 func openPayload(file *os.File) (metadata, *io.SectionReader, error) {
@@ -72,7 +89,7 @@ func openPayload(file *os.File) (metadata, *io.SectionReader, error) {
 	if err = json.Unmarshal(data, &meta); err != nil {
 		return meta, nil, err
 	}
-	if !releaseVersion.MatchString(meta.Version) ||
+	if !releaseVersion.MatchString(meta.Version) || !meta.validPackageVersion() ||
 		meta.Package != "Di-Tunnel-"+meta.Version+"-linux-amd64.deb" ||
 		!regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(meta.SHA256) ||
 		meta.Size < 1 || meta.Size > maxPayload || meta.Size > start-4 {
@@ -116,7 +133,7 @@ func dialog(kind, title, text string) error {
 
 func packageCommand(path string) []string {
 	return []string{"--disable-internal-agent", "/usr/bin/apt-get", "-o", "Dpkg::Use-Pty=0", "-o", "DPkg::Lock::Timeout=120",
-		"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold",
+		"-o", "APT::Get::allow-Downgrades=false", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold",
 		"install", "--reinstall", "--yes", "--no-remove", "--", path}
 }
 
@@ -209,7 +226,7 @@ func run() int {
 		os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return fail(msg.unavailable)
 	}
-	for _, command := range []string{"/usr/bin/zenity", "/usr/bin/pkexec", "/usr/bin/apt-get", "/usr/bin/dpkg-query"} {
+	for _, command := range []string{"/usr/bin/zenity", "/usr/bin/pkexec", "/usr/bin/apt-get", "/usr/bin/dpkg-query", "/usr/bin/dpkg-deb"} {
 		if info, err := os.Stat(command); err != nil || info.Mode()&0111 == 0 {
 			return fail(msg.unavailable)
 		}
@@ -234,6 +251,10 @@ func run() int {
 	err = copyVerified(payload, dest, meta)
 	closeErr := dest.Close()
 	if err != nil || closeErr != nil {
+		return fail(msg.integrity)
+	}
+	packageVersion, err := exec.Command("/usr/bin/dpkg-deb", "--field", path, "Version").Output()
+	if err != nil || !bytes.Equal(bytes.TrimSpace(packageVersion), []byte(meta.debianVersion())) {
 		return fail(msg.integrity)
 	}
 	logPath := filepath.Join(temp, "install.log")

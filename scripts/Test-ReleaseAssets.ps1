@@ -5,7 +5,8 @@ param(
     [string]$AndroidApk,
     [string]$AndroidArm32Apk,
     [string]$LinuxDeb,
-    [string]$LinuxRun
+    [string]$LinuxRun,
+    [string]$LinuxInstallerZip
 )
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
@@ -19,6 +20,7 @@ $assets = @(
     @{ Path = $AndroidArm32Apk; Version = $androidVersion; Name = "Di-Tunnel-$androidVersion-arm32.apk" }
     @{ Path = $AndroidApk; Version = $androidVersion; Name = "Di-Tunnel-$androidVersion-arm64.apk" }
     @{ Path = $LinuxDeb; Version = $linuxVersion; Name = "Di-Tunnel-$linuxVersion-linux-amd64.deb" }
+    @{ Path = $LinuxInstallerZip; Version = $linuxVersion; Name = "Di-Tunnel-$linuxVersion-linux-amd64-installer.zip" }
     @{ Path = $LinuxRun; Version = $linuxVersion; Name = "Di-Tunnel-$linuxVersion-linux-amd64.run" }
 ) | Where-Object { $_.Path }
 if (-not $assets) { throw 'Укажите хотя бы один пакет для проверки.' }

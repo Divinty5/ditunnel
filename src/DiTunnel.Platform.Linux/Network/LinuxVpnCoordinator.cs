@@ -38,6 +38,7 @@ public sealed class LinuxVpnCoordinator(Func<ILinuxVpnSession> createSession, Fu
         public TaskCompletionSource Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Completed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ILinuxVpnSession? Session { get; set; }
+        public ILinuxVpnSession? RetainedProtectionSession { get; set; }
         public string ProfileContent { get; set; } = "";
         public bool ReleaseProtection { get; set; }
         public bool CancelledByClient { get; set; }
@@ -215,6 +216,7 @@ public sealed class LinuxVpnCoordinator(Func<ILinuxVpnSession> createSession, Fu
                     // firewall ownership is adopted by StartAsync on the next attempt.
                     lock (gate) retainedProtection |= operation.Session.IsProtectionActive;
                     await operation.Session.DisposeAsync().ConfigureAwait(false);
+                    if (operation.Session.IsProtectionActive) operation.RetainedProtectionSession = operation.Session;
                     operation.Session = null;
                     throw new ProbeFailureException(result.Diagnostics!.Stage, result.Diagnostics.ErrorType) { Diagnostics = result.Diagnostics };
                 }
@@ -234,6 +236,7 @@ public sealed class LinuxVpnCoordinator(Func<ILinuxVpnSession> createSession, Fu
                     healthInterval ?? TimeSpan.FromSeconds(15)).ConfigureAwait(false);
                 lock (gate) { retainedProtection |= operation.Session!.IsProtectionActive; status = new(VpnConnectionState.Reconnecting, "Восстанавливаем VPN…", Probe: recovery); }
                 await operation.Session!.DisposeAsync().ConfigureAwait(false);
+                if (operation.Session.IsProtectionActive) operation.RetainedProtectionSession = operation.Session;
                 operation.Session = null;
                 history = new ConnectionAttemptHistory();
                 attempt = 0;
@@ -252,7 +255,16 @@ public sealed class LinuxVpnCoordinator(Func<ILinuxVpnSession> createSession, Fu
                 if (operation.Session is not null)
                 {
                     await operation.Session.DisposeAsync().ConfigureAwait(false);
-                    if (operation.ReleaseProtection) await operation.Session.ReleaseProtectionAsync().ConfigureAwait(false);
+                }
+                // A failed retry can leave no live session, but the disposed owner still
+                // owns the retained firewall. Release exactly that owner on explicit disconnect.
+                if (operation.ReleaseProtection)
+                {
+                    var protectionOwner = operation.Session?.IsProtectionActive == true
+                        ? operation.Session : operation.RetainedProtectionSession ?? operation.Session;
+                    if (protectionOwner is not null) await protectionOwner.ReleaseProtectionAsync().ConfigureAwait(false);
+                    lock (gate) retainedProtection = false;
+                    operation.RetainedProtectionSession = null;
                 }
             }
             catch (Exception ex)
@@ -353,8 +365,10 @@ public sealed class LinuxVpnCoordinator(Func<ILinuxVpnSession> createSession, Fu
         if (operation.Session is not null)
         {
             await operation.Session.DisposeAsync().ConfigureAwait(false);
-            await operation.Session.ReleaseProtectionAsync().ConfigureAwait(false);
         }
+        var protectionOwner = operation.Session?.IsProtectionActive == true
+            ? operation.Session : operation.RetainedProtectionSession ?? operation.Session;
+        if (protectionOwner is not null) await protectionOwner.ReleaseProtectionAsync().ConfigureAwait(false);
         lock (gate) { if (active == operation) active = null; retainedProtection = false; status = VpnStatus.Disconnected; }
         operation.Cancellation.Dispose();
     }

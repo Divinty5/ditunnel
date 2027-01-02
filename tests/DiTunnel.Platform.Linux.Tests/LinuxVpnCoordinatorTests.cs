@@ -103,6 +103,42 @@ public sealed class LinuxVpnCoordinatorTests
         Assert.False(host.ProtectionActive);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Cancel_in_retry_pause_releases_only_previously_connected_owner(bool connected, bool explicitDisconnect)
+    {
+        var initial = new Session { Protected = true, FailStart = !connected };
+        var retry = new Session { FailStart = true }; // fails before adopting retained protection
+        var sessions = new Queue<Session>([initial, retry]);
+        var delayed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var host = new LinuxVpnCoordinator(() => sessions.Dequeue(), async (_, token) =>
+        {
+            delayed.TrySetResult();
+            await Task.Delay(Timeout.Infinite, token);
+        });
+        var id = Guid.NewGuid();
+        var connect = host.ConnectAsync(":1.1", id, Profile, Allow);
+        if (connected)
+        {
+            await connect;
+            initial.Exited.SetResult();
+        }
+        await delayed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => host.DisconnectAsync(":1.2", id));
+        if (explicitDisconnect) await host.DisconnectAsync(":1.1", id);
+        else await host.SenderDisconnectedAsync(":1.1");
+        if (!connected) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => connect);
+        var released = connected && explicitDisconnect;
+        Assert.Equal(released ? 1 : 0, initial.Releases);
+        Assert.Equal(0, retry.Releases);
+        Assert.Equal(!released, host.ProtectionActive);
+        Assert.Equal(released ? VpnConnectionState.Disconnected : VpnConnectionState.Error, host.Status.State);
+        Assert.True(host.IsIdle);
+    }
+
     [Fact]
     public async Task Disconnect_waits_for_cleanup_and_rejects_other_sender()
     {
@@ -298,7 +334,8 @@ public sealed class LinuxVpnCoordinatorTests
         public Task<ServerProbeResult> VerifyStartupAsync(CancellationToken token) => Task.FromResult(ProbePolicy.Success(500, "HTTPS", "HTTPS", true, platform: "Linux"));
         public Task StartAsync(ImportedProfile profile, CancellationToken token) => FailStart
             ? Task.FromException(new IOException("synthetic private endpoint")) : Task.CompletedTask;
-        public Task WaitForExitAsync(CancellationToken token) => Task.Delay(Timeout.Infinite, token);
+        public TaskCompletionSource Exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task WaitForExitAsync(CancellationToken token) => Exited.Task.WaitAsync(token);
         public async ValueTask DisposeAsync()
         {
             Cleanups++;

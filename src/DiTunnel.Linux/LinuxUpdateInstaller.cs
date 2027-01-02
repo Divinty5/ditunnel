@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using DiTunnel.App;
 
 namespace DiTunnel.Linux;
@@ -95,12 +96,24 @@ internal sealed class LinuxUpdateInstaller : IUpdateInstaller
             !ReleaseVersion.TryParse(name[prefix.Length..^suffix.Length], out var expected) ||
             expected.Label != name[prefix.Length..^suffix.Length])
             throw new ArgumentException("Некорректное имя пакета Linux.", nameof(installerPath));
+        // Confirm the package's actual Debian version before invoking apt. The label is
+        // retained in the revision, but its chronological number is not part of the UI.
+        using var inspect = Process.Start(new ProcessStartInfo("/usr/bin/dpkg-deb")
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            ArgumentList = { "--field", installerPath, "Version" }
+        }) ?? throw new IOException();
+        var packageVersionTask = inspect.StandardOutput.ReadToEndAsync();
+        await Task.WhenAll(packageVersionTask, inspect.StandardError.BaseStream.CopyToAsync(Stream.Null), inspect.WaitForExitAsync()).ConfigureAwait(false);
+        var packageVersion = (await packageVersionTask.ConfigureAwait(false)).Trim();
+        if (inspect.ExitCode != 0 || !MatchesPackageVersion(packageVersion, expected))
+            throw new UpdateInstallException("Некорректная версия пакета Linux.");
         // Keep the UI alive until apt finishes. Starting pkexec does not mean dpkg installed the package.
         using var process = Process.Start(new ProcessStartInfo("/usr/bin/pkexec")
         {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
             ArgumentList = { "--disable-internal-agent", "/usr/bin/apt-get", "-o", "Dpkg::Use-Pty=0",
-                "-o", "DPkg::Lock::Timeout=120", "install", "--yes", "--", installerPath }
+                "-o", "DPkg::Lock::Timeout=120", "-o", "APT::Get::allow-Downgrades=false", "install", "--yes", "--no-remove", "--", installerPath }
         }) ?? throw new IOException();
         await Task.WhenAll(process.StandardOutput.BaseStream.CopyToAsync(Stream.Null),
             process.StandardError.BaseStream.CopyToAsync(Stream.Null), process.WaitForExitAsync()).ConfigureAwait(false);
@@ -114,7 +127,7 @@ internal sealed class LinuxUpdateInstaller : IUpdateInstaller
         }) ?? throw new IOException();
         var installed = await query.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
         await query.WaitForExitAsync().ConfigureAwait(false);
-        if (query.ExitCode != 0 || !MatchesInstalledVersion(installed, expected))
+        if (query.ExitCode != 0 || !MatchesInstalledVersion(installed, expected, packageVersion))
             throw new UpdateInstallException("Linux не подтвердил установку новой версии Di-Tunnel.");
         try
         {
@@ -124,9 +137,19 @@ internal sealed class LinuxUpdateInstaller : IUpdateInstaller
         catch { throw new UpdateInstallException("Пакет установлен. Закройте Di-Tunnel и запустите новую версию."); }
     }
 
-    internal static bool MatchesInstalledVersion(string installed, ReleaseVersion expected)
+    internal static bool MatchesPackageVersion(string version, ReleaseVersion expected)
     {
-        var status = $"installed {expected.Label}";
-        return installed == status || (expected.Prerelease is not null && installed == status + "-1");
+        if (version == expected.Label || (expected.Prerelease is not null && version == expected.Label + "-1")) return true;
+        var baseLabel = expected.Label.Split('-', 2)[0];
+        var suffix = expected.Prerelease is null ? "" : "+" + expected.Prerelease.Replace('-', '+');
+        return Regex.IsMatch(version, $@"\A1:{Regex.Escape(baseLabel)}-[1-9][0-9]*{Regex.Escape(suffix)}\z");
+    }
+
+    internal static bool MatchesInstalledVersion(string installed, ReleaseVersion expected, string? packageVersion = null)
+    {
+        const string prefix = "installed ";
+        if (!installed.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        var version = installed[prefix.Length..];
+        return MatchesPackageVersion(version, expected) && (packageVersion is null || version == packageVersion);
     }
 }

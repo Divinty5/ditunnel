@@ -38,7 +38,7 @@ func fixture(t *testing.T, meta metadata, payload []byte) *os.File {
 func TestPayloadIntegrityAndMetadataBounds(t *testing.T) {
 	payload := []byte("synthetic DEB payload")
 	hash := sha256.Sum256(payload)
-	meta := metadata{"0.7.4", "Di-Tunnel-0.7.4-linux-amd64.deb", hex.EncodeToString(hash[:]), int64(len(payload))}
+	meta := metadata{"0.7.4", "Di-Tunnel-0.7.4-linux-amd64.deb", hex.EncodeToString(hash[:]), int64(len(payload)), ""}
 	file := fixture(t, meta, payload)
 	parsed, section, err := openPayload(file)
 	if err != nil {
@@ -76,7 +76,7 @@ func TestPayloadIntegrityAndMetadataBounds(t *testing.T) {
 func TestPrereleaseInstallerKeepsReleaseLabelAndUsesDebianRevision(t *testing.T) {
 	payload := []byte("synthetic DEB payload")
 	hash := sha256.Sum256(payload)
-	meta := metadata{"0.7.6-wi-fi.2", "Di-Tunnel-0.7.6-wi-fi.2-linux-amd64.deb", hex.EncodeToString(hash[:]), int64(len(payload))}
+	meta := metadata{"0.7.6-wi-fi.2", "Di-Tunnel-0.7.6-wi-fi.2-linux-amd64.deb", hex.EncodeToString(hash[:]), int64(len(payload)), ""}
 	parsed, section, err := openPayload(fixture(t, meta, payload))
 	if err != nil {
 		t.Fatal(err)
@@ -89,13 +89,30 @@ func TestPrereleaseInstallerKeepsReleaseLabelAndUsesDebianRevision(t *testing.T)
 	}
 }
 
+func TestChronologicalPackageVersionMustMatchVisibleLabel(t *testing.T) {
+	payload := []byte("synthetic DEB payload")
+	hash := sha256.Sum256(payload)
+	meta := metadata{"0.7.7-audit.1", "Di-Tunnel-0.7.7-audit.1-linux-amd64.deb", hex.EncodeToString(hash[:]), int64(len(payload)), "1:0.7.7-70032+audit.1"}
+	parsed, _, err := openPayload(fixture(t, meta, payload))
+	if err != nil || parsed.debianVersion() != meta.PackageVersion {
+		t.Fatal(parsed, err)
+	}
+	for _, wrong := range []string{"1:0.7.7-70032+filter.2", "1:0.7.7-0000+audit.1", "1:0.8.0-70032+audit.1", "0.7.7-audit.1-1"} {
+		invalid := meta
+		invalid.PackageVersion = wrong
+		if _, _, err := openPayload(fixture(t, invalid, payload)); err == nil {
+			t.Fatal(wrong)
+		}
+	}
+}
+
 func TestPackagePathIsOneArgumentAndInstallCannotRemovePackages(t *testing.T) {
 	path := "/tmp/synthetic space/;not-a-shell-command.deb"
 	args := packageCommand(path)
 	if args[1] != "/usr/bin/apt-get" || args[len(args)-1] != path || args[len(args)-2] != "--" {
 		t.Fatal(args)
 	}
-	if !slices.Contains(args, "--no-remove") || slices.Contains(args, "-c") {
+	if !slices.Contains(args, "--no-remove") || !slices.Contains(args, "APT::Get::allow-Downgrades=false") || slices.Contains(args, "-c") {
 		t.Fatal(args)
 	}
 }

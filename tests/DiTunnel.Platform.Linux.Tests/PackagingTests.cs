@@ -52,9 +52,21 @@ public sealed class PackagingTests
     [InlineData("0.7.6-wi-fi.2", "installed 0.7.6-wi-fi.2", true)]
     [InlineData("0.7.6-wi-fi.2", "installed 0.7.6-wi-fi.1-1", false)]
     [InlineData("0.7.6-wi-fi.2", "unpacked 0.7.6-wi-fi.2-1", false)]
+    [InlineData("0.7.7-audit.1", "installed 1:0.7.7-70032+audit.1", true)]
+    [InlineData("0.7.7-wi-fi.2", "installed 1:0.7.7-70032+wi+fi.2", true)]
+    [InlineData("0.7.7-audit.1", "installed 1:0.7.7-70032+filter.2", false)]
+    [InlineData("0.8.0", "installed 1:0.8.0-70033", true)]
+    [InlineData("0.8.0", "installed 1:0.8.0-70033+rc.1", false)]
     public void UpdateConfirmsTheCorrectInstalledDebianVersion(string label, string status, bool expected)
     {
         Assert.True(ReleaseVersion.TryParse(label, out var release));
         Assert.Equal(expected, LinuxUpdateInstaller.MatchesInstalledVersion(status, release));
+    }
+    [Fact]
+    public void UpdateRequiresExactDownloadedPackageVersion()
+    {
+        Assert.True(ReleaseVersion.TryParse("0.7.7-audit.1", out var release));
+        Assert.False(LinuxUpdateInstaller.MatchesInstalledVersion("installed 1:0.7.7-70031+audit.1", release, "1:0.7.7-70032+audit.1"));
+        Assert.True(LinuxUpdateInstaller.MatchesInstalledVersion("installed 1:0.7.7-70032+audit.1", release, "1:0.7.7-70032+audit.1"));
     }
 }

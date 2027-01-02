@@ -25,3 +25,23 @@ class LinuxPackageVersionTests(unittest.TestCase):
         for older, newer in zip(versions, versions[1:]):
             with self.subTest(older=older, newer=newer):
                 subprocess.run(["dpkg", "--compare-versions", debian_version(older), "lt", debian_version(newer)], check=True)
+
+    def test_epoch_one_labels(self):
+        self.assertEqual("1:0.7.7-70032+audit.1", debian_version("0.7.7-audit.1", 70032))
+        self.assertEqual("1:0.7.7-70033+wi+fi.2", debian_version("0.7.7-wi-fi.2", "70033"))
+        self.assertEqual("1:0.8.0-70034", debian_version("0.8.0", 70034))
+        for revision in ("", 0, -1, "001", "12+foo", "1.1"):
+            with self.subTest(revision=revision), self.assertRaises(ValueError):
+                debian_version("0.7.7", revision)
+
+    @unittest.skipUnless(shutil.which("dpkg"), "dpkg is required")
+    def test_migration_from_each_published_series_and_future_order(self):
+        migrated = debian_version("0.7.7-audit.1", 70032)
+        for old in ("0.7.7", "0.7.7-update.2", "0.7.7-compat.2", "0.7.7-filter.2"):
+            subprocess.run(["dpkg", "--compare-versions", debian_version(old), "lt", migrated], check=True)
+        versions = (migrated, debian_version("0.7.7-audit.2", 70033),
+                    debian_version("0.7.7-filter.3", 70034), debian_version("0.8.0-rc.1", 70035),
+                    debian_version("0.8.0", 70036))
+        for old, new in zip(versions, versions[1:]):
+            subprocess.run(["dpkg", "--compare-versions", old, "lt", new], check=True)
+            self.assertNotEqual(0, subprocess.run(["dpkg", "--compare-versions", new, "lt", old]).returncode)

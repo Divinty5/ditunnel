@@ -22,9 +22,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path)
     parser.add_argument("--expected-version", help="expected local test version override")
+    parser.add_argument("--package-revision", help="expected monotonic Linux package revision")
     args = parser.parse_args()
-    version = args.expected_version or ET.parse(Path(__file__).resolve().parent.parent / "Directory.Build.props").findtext(".//LinuxVersion")
-    package_version = debian_version(version)
+    props = ET.parse(Path(__file__).resolve().parent.parent / "Directory.Build.props")
+    version = args.expected_version or props.findtext(".//LinuxVersion")
+    revision = args.package_revision or (props.findtext(".//LinuxPackageRevision") if version == props.findtext(".//LinuxVersion") else None)
+    package_version = debian_version(version, revision)
     name = f"Di-Tunnel-{version}-linux-amd64.deb"
     if args.package.name != name:
         raise RuntimeError("Unexpected release filename")

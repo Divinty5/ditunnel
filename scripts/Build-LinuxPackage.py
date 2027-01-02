@@ -26,7 +26,7 @@ def run(*args, **kwargs):
     subprocess.run(list(map(str, args)), check=True, **kwargs)
 
 
-def build_installer(root, artifact, version, checksum):
+def build_installer(root, artifact, version, checksum, package_version):
     installer = artifact.with_name(f"Di-Tunnel-{version}-linux-amd64.run")
     manifest = json.loads((root / "eng/linux-runtime.json").read_text())
     cache = Path(os.environ.get("DITUNNEL_LINUX_CACHE", str(root / ".tools/linux-runtime")))
@@ -39,7 +39,7 @@ def build_installer(root, artifact, version, checksum):
     env = dict(os.environ, GOTOOLCHAIN="local", CGO_ENABLED="0", GOOS="linux", GOARCH="amd64")
     run(go, "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", stub,
         cwd=root / "runtime/linux-installer", env=env)
-    metadata = json.dumps(dict(version=version, package=artifact.name, sha256=checksum,
+    metadata = json.dumps(dict(version=version, packageVersion=package_version, package=artifact.name, sha256=checksum,
         size=artifact.stat().st_size), separators=(",", ":")).encode("utf-8")
     with installer.open("wb") as output, artifact.open("rb") as payload:
         output.write(stub.read_bytes())
@@ -102,12 +102,19 @@ def main():
     parser.add_argument("--runtime-directory", type=Path, help="reuse a previously prepared and verified Linux runtime")
     parser.add_argument("--output", type=Path, help="artifact output directory")
     parser.add_argument("--version", help="local version override, e.g. 0.7.6 or 0.7.6-wi-fi.2")
+    parser.add_argument("--package-revision", help="positive, monotonically increasing Linux package revision")
     args = parser.parse_args()
     if sys.platform != "linux" or platform.machine() != "x86_64":
         parser.error("Linux amd64 is required")
     root = Path(__file__).resolve().parent.parent
-    version = args.version or ET.parse(root / "Directory.Build.props").findtext(".//LinuxVersion")
-    package_version = debian_version(version)
+    props = ET.parse(root / "Directory.Build.props")
+    version = args.version or props.findtext(".//LinuxVersion")
+    if args.version and args.version != props.findtext(".//LinuxVersion") and not args.package_revision:
+        parser.error("--version override requires --package-revision")
+    revision = args.package_revision or props.findtext(".//LinuxPackageRevision")
+    if not revision:
+        parser.error("LinuxPackageRevision is required for new packages (increment for every release)")
+    package_version = debian_version(version, revision)
     output = (args.output or root / "artifacts/linux/release").resolve()
     output.mkdir(parents=True, exist_ok=True)
     dotnet = str(Path(os.environ["DOTNET_ROOT"]) / "dotnet") if os.environ.get("DOTNET_ROOT") else "dotnet"
@@ -209,8 +216,8 @@ def main():
         run("dpkg-deb", "--root-owner-group", "-Zxz", "-z9", "-Sextreme", "--threads-max=1", "--build", stage, artifact)
     checksum = digest(artifact)
     (output / (artifact.name + ".sha256")).write_text(checksum + "  " + artifact.name + "\n")
-    run(sys.executable, root / "scripts/Test-LinuxPackage.py", artifact, "--expected-version", version)
-    installer = build_installer(root, artifact, version, checksum)
+    run(sys.executable, root / "scripts/Test-LinuxPackage.py", artifact, "--expected-version", version, "--package-revision", revision)
+    installer = build_installer(root, artifact, version, checksum, package_version)
     print("Linux package:", artifact, flush=True)
     print("Graphical installer:", installer, flush=True)
 
