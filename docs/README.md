@@ -1,6 +1,6 @@
 # Документация Di-Tunnel
 
-[Общий стабильный релиз 0.7.7](release-0.7.7.md) объединяет Windows, Android и Linux. [Последний общий выпуск и пакеты](https://github.com/Divinty5/ditunnel/releases/latest).
+[Общий стабильный релиз 0.7.7](release-0.7.7.md) объединяет Windows, Android и Linux. [Последний общий выпуск и пакеты](https://github.com/Divinty5/ditunnel/releases/latest). Последний предварительный выпуск — [0.7.7-filter.2](release-0.7.7-filter.2.md), [план 0.8.0](release-readiness-0.8.0.md).
 
 **Содержание**
 
@@ -19,11 +19,12 @@
 ## Действующие инструкции
 
 - [Быстрый старт](../README.md), [установка и обновление](installation.md), [установка Ubuntu](linux-installation.md).
-- [Подписки и профили](user-guide.md#подписки-и-профили), [раздельное туннелирование](user-guide.md#раздельное-туннелирование), [диагностика](user-guide.md#проверка-серверов-и-диагностика).
+- [Подписки и профили](user-guide.md#подписки-и-профили), [раздельное туннелирование](user-guide.md#раздельное-туннелирование), [рекламный фильтр](user-guide.md#рекламный-фильтр), [диагностика](user-guide.md#проверка-серверов-и-диагностика).
 - [Архитектура](architecture.md), [сборка и публикация](build-and-release.md), [история изменений](../CHANGELOG.md), [безопасность](../SECURITY.md).
 - [Проверки Android](android-release-validation.md), [протоколы и управление](android-controls-and-protocols.md), [диагностика Hy2 в мобильной сети](android-hy2-mobile-diagnostics.md), [история ошибок Android](android-crash-history.md), [проверки Windows](windows-tun-validation.md).
 - [Границы AWG](amneziawg-support-review.md), [интеграция](amneziawg-integration.md), [ручной сценарий](awg-manual-validation.md).
 - [Открытые задачи (TODO)](TODO.md), [план проекта](development-plan.md), [план Android](android-development-plan.md), [план Linux](linux-development-plan.md). PDF Android-плана — исторический экспорт; актуальный статус ведётся в Markdown.
+- [Подготовка к стабильному 0.8.0](release-readiness-0.8.0.md): базовая версия, приоритеты аудита и ручные проверки.
 
 <a id="nav-архитектура-и-системные-проверки"></a>
 

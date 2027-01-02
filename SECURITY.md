@@ -32,6 +32,7 @@ The primary assets are VPN credentials, subscription tokens, signing keys, local
 - Network, DNS and route changes must be attributable to Di-Tunnel and recoverable after cancellation, process failure or application restart. An intentionally enabled Windows kill switch remains fail-closed after a crash or reboot; explicit disconnect or network recovery removes owned protection, not another VPN's rules.
 - Temporary Xray probe SOCKS inputs require a fresh random RFC1929 credential pair per input and invocation, listen only on loopback and disable UDP. Probe clients must not downgrade to noauth. Desktop probe JSON is passed over stdin; Android probe JSON stays in memory. No network HandlerService API is enabled by the generated configurations.
 - Logs and diagnostic exports must remove credentials and subscription tokens before display or persistence.
+- App-context advertising rules are local opt-in settings. Never publish real app selections, device-specific UIDs, or connection tuples; resolve selected packages for each Android VPN session and require both a verified distinct UID and a matching domain. Shared or unknown identities do not activate additional blocking. The feature is not an anonymity or leak-prevention guarantee.
 
 <a id="nav-repository-secret-policy"></a>
 

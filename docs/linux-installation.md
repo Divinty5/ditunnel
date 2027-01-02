@@ -19,8 +19,8 @@
 Возьмите `.deb` и соседний `.sha256` из одной сборки. Для установки можно открыть `.deb` в графическом установщике пакетов, если он настроен в системе, или выполнить команды из каталога загрузки. Для другой сборки подставьте её номер, включая суффикс пре-релиза.
 
 ```bash
-sha256sum -c Di-Tunnel-0.7.6-linux-amd64.deb.sha256
-sudo apt install ./Di-Tunnel-0.7.6-linux-amd64.deb
+sha256sum -c Di-Tunnel-0.7.7-linux-amd64.deb.sha256
+sudo apt install ./Di-Tunnel-0.7.7-linux-amd64.deb
 di-tunnel
 ```
 

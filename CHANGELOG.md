@@ -2,11 +2,32 @@
 
 **Версии**
 
-- **0.7.x:** [0.7.7-compat.1](#release-0-7-7-compat-1) · [0.7.7-filter.1](#release-0-7-7-filter-1) · [0.7.7-update.2](#release-0-7-7-update-2) · [0.7.7-update.1](#release-0-7-7-update-1) · [0.7.7-recovery.1](#release-0-7-7-recovery-1) · [0.7.7-travel.2](#release-0-7-7-travel-2) · [0.7.7-travel.1](#release-0-7-7-travel-1) · [0.7.7-audit.2](#release-0-7-7-audit-2) · [0.7.7-audit.1](#release-0-7-7-audit-1) · [0.7.7](#release-0-7-7) · [0.7.6-ks.1](#release-0-7-6-ks-1) · [0.7.6](#release-0-7-6) · [0.7.5](#release-0-7-5) · [0.7.3](#release-0-7-3) · [0.7.2](#release-0-7-2) · [0.7.1](#release-0-7-1)
+- **0.7.x:** [0.7.7-filter.2](#release-0-7-7-filter-2) · [0.7.7-compat.2](#release-0-7-7-compat-2) · [0.7.7-compat.1](#release-0-7-7-compat-1) · [0.7.7-filter.1](#release-0-7-7-filter-1) · [0.7.7-update.2](#release-0-7-7-update-2) · [0.7.7-update.1](#release-0-7-7-update-1) · [0.7.7-recovery.1](#release-0-7-7-recovery-1) · [0.7.7-travel.2](#release-0-7-7-travel-2) · [0.7.7-travel.1](#release-0-7-7-travel-1) · [0.7.7-audit.2](#release-0-7-7-audit-2) · [0.7.7-audit.1](#release-0-7-7-audit-1) · [0.7.7](#release-0-7-7) · [0.7.6-ks.1](#release-0-7-6-ks-1) · [0.7.6](#release-0-7-6) · [0.7.5](#release-0-7-5) · [0.7.3](#release-0-7-3) · [0.7.2](#release-0-7-2) · [0.7.1](#release-0-7-1)
 - **0.6.x:** [0.6.20](#release-0-6-20) · [0.6.19](#release-0-6-19) · [0.6.18](#release-0-6-18) · [0.6.14](#release-0-6-14) · [0.6.13](#release-0-6-13) · [0.6.12](#release-0-6-12) · [0.6.11](#release-0-6-11) · [0.6.10](#release-0-6-10) · [0.6.9](#release-0-6-9) · [0.6.8 / 0.6.7](#release-0-6-8) · [0.6.7](#release-0-6-7) · [0.6.6 Android](#release-0-6-6-android) · [0.6.5 Android](#release-0-6-5-android) · [0.6.6 Linux](#release-0-6-6-linux) · [0.6.5 Windows](#release-0-6-5-windows) · [0.6.5 Linux](#release-0-6-5-linux) · [0.6.4](#release-0-6-4)
 - **0.5.x:** [0.5.19](#release-0-5-19) · [0.5.18](#release-0-5-18) · [0.5.17](#release-0-5-17) · [0.5.16](#release-0-5-16) · [0.5.15](#release-0-5-15) · [0.5.14](#release-0-5-14) · [0.5.13](#release-0-5-13) · [0.5.12](#release-0-5-12) · [0.5.11 Windows](#release-0-5-11-windows) · [0.5.11 Android](#release-0-5-11-android) · [0.5.10 Windows](#release-0-5-10-windows) · [0.5.10 Android](#release-0-5-10-android) · [0.5.9 Windows](#release-0-5-9-windows) · [0.5.9 Android](#release-0-5-9-android) · [0.5.6–0.5.8](#release-0-5-6-to-0-5-8) · [0.5.8](#release-0-5-8) · [0.5.7](#release-0-5-7) · [0.5.6](#release-0-5-6) · [0.5.5](#release-0-5-5) · [0.5.4](#release-0-5-4) · [0.5.3](#release-0-5-3) · [0.5.2](#release-0-5-2) · [0.5.1](#release-0-5-1) · [0.5.0](#release-0-5-0)
 - **0.4.x:** [0.4.33](#release-0-4-33) · [0.4.32](#release-0-4-32) · [0.4.31](#release-0-4-31) · [0.4.29](#release-0-4-29) · [0.4.28](#release-0-4-28) · [0.4.27](#release-0-4-27) · [0.4.26](#release-0-4-26) · [0.4.25](#release-0-4-25) · [0.4.24](#release-0-4-24)
 - **0.3.x:** [0.3.30](#release-0-3-30)
+
+<a id="release-0-7-7-filter-2"></a>
+
+## 0.7.7-filter.2 — 2 января 2027 (предварительный; Windows, Android и Linux)
+
+- Добавлены выделенные рекламные домены BIGO Ads и Yandex Offerwall без блокировки общих CDN.
+- Android 11+ — дополнительная блокировка общих доменов рекламных сетей по локально выбранным приложениям, единая основная галочка и пустой список по умолчанию. UID определяются для текущего сеанса; неизвестные и общие UID не получают дополнительного правила.
+- Контрольная проверка на реальном Android: без отметки в списке реклама отображалась, с отметкой блокировалась; в диагностическом прогоне Яндекс Диск и Погода открывались в браузере.
+- Пять архитектур прошли CI; семь пакетов и их SHA-256 проверены. Android versionCode: 70031. Стабильная 0.7.7 остаётся Latest.
+
+[Заметки к выпуску](docs/release-0.7.7-filter.2.md) · [Подготовка 0.8.0](docs/release-readiness-0.8.0.md).
+
+<a id="release-0-7-7-compat-2"></a>
+
+## 0.7.7-compat.2 — 1 января 2027 (предварительный; Windows, Android и Linux)
+
+- Windows x86: добавлен отдельный модуль смены цвета значка классической панели задач. Синхронизация на физическом Windows 10 x86 подтверждена.
+- Windows и Android: унифицированы кнопки копирования отчёта об ошибках и одного сетевого журнала.
+- Матрица из пяти архитектур, Android versionCode: 70030. Сетевой транспорт не изменён.
+
+[Заметки к выпуску](docs/release-0.7.7-compat.2.md) · [Совместимость 32-битных систем](docs/compatibility-32bit.md).
 
 <a id="release-0-7-7-compat-1"></a>
 
