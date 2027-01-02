@@ -6,11 +6,12 @@
     <Deterministic>true</Deterministic>
     <AnalysisLevel>latest</AnalysisLevel>
     <Product>Di-Tunnel</Product>
-    <Version>0.7.7-filter.2</Version>
-    <WindowsVersion>0.7.7-filter.2</WindowsVersion>
-    <AndroidVersion>0.7.7-filter.2</AndroidVersion>
+    <Version>0.7.7-audit.3</Version>
+    <WindowsVersion>0.7.7-audit.3</WindowsVersion>
+    <AndroidVersion>0.7.7-audit.3</AndroidVersion>
     <AndroidMinimumApiLevel>27</AndroidMinimumApiLevel>
-    <LinuxVersion>0.7.7-filter.2</LinuxVersion>
+    <LinuxVersion>0.7.7-audit.3</LinuxVersion>
+    <LinuxPackageRevision>70032</LinuxPackageRevision>
     <Company>Di Vinty Interactive</Company>
     <Authors>Di Vinty Interactive</Authors>
     <Copyright>Copyright © 2026 Di Vinty Interactive</Copyright>

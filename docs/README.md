@@ -1,6 +1,6 @@
 # Документация Di-Tunnel
 
-[Общий стабильный релиз 0.7.7](release-0.7.7.md) объединяет Windows, Android и Linux. [Последний общий выпуск и пакеты](https://github.com/Divinty5/ditunnel/releases/latest). Последний предварительный выпуск — [0.7.7-filter.2](release-0.7.7-filter.2.md), [план 0.8.0](release-readiness-0.8.0.md).
+[Общий стабильный релиз 0.7.7](release-0.7.7.md) объединяет Windows, Android и Linux. [Последний общий выпуск и пакеты](https://github.com/Divinty5/ditunnel/releases/latest). Последний предварительный выпуск — [0.7.7-audit.3](release-0.7.7-audit.3.md), [план 0.8.0](release-readiness-0.8.0.md).
 
 **Содержание**
 
@@ -43,6 +43,7 @@
 
 ## История
 
+- [Предварительный выпуск 0.7.7-audit.3](release-0.7.7-audit.3.md): исправления после независимого аудита, Android/Windows/Linux.
 - [Предварительный выпуск 0.7.7-filter.2](release-0.7.7-filter.2.md): локальная дополнительная блокировка рекламы по приложениям Android.
 - [Предварительный выпуск 0.7.7-compat.2](release-0.7.7-compat.2.md): 32-битный значок Windows и единый сетевой журнал.
 - [Предварительный выпуск 0.7.7-filter.1](release-0.7.7-filter.1.md): единый рекламный фильтр.

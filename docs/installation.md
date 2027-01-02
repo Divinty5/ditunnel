@@ -1,6 +1,6 @@
 # Установка и обновление Di-Tunnel
 
-Доступен [общий стабильный релиз 0.7.7](https://github.com/Divinty5/ditunnel/releases/tag/v0.7.7) для Windows, Android и Linux. Его предлагает проверка обновлений приложения. Пакет также можно установить вручную поверх прежней версии. Для тестирования новых функций и 32-битных архитектур доступен [пре-релиз 0.7.7-filter.2](https://github.com/Divinty5/ditunnel/releases/tag/v0.7.7-filter.2).
+Доступен [общий стабильный релиз 0.7.7](https://github.com/Divinty5/ditunnel/releases/tag/v0.7.7) для Windows, Android и Linux. Его предлагает проверка обновлений приложения. Пакет также можно установить вручную поверх прежней версии. Для тестирования новых функций и 32-битных архитектур доступен [пре-релиз 0.7.7-audit.3](https://github.com/Divinty5/ditunnel/releases/tag/v0.7.7-audit.3).
 
 Скачайте пакет и его файл `.sha256` из одного выпуска. Если в последнем выпуске нет пакета для вашей платформы, возьмите пакет из последнего стабильного выпуска, где он есть. [Последний релиз](https://github.com/Divinty5/ditunnel/releases/latest) · [Все выпуски](https://github.com/Divinty5/ditunnel/releases).
 
