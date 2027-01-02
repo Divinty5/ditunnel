@@ -260,7 +260,8 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             AndroidNetworkJourney.Bind(journey, this, physicalNetwork);
 
             var xrayPolicy = PolicyForXray(request.SplitTunnelPolicy);
-            var assetDirectory = request.BlockAds ? EnsureXrayAssets() : null;
+            var assetDirectory = request.BlockAds
+                ? await Task.Run(() => EnsureXrayAssets(starting.Token), starting.Token) : null;
             var contextAdUids = request.BlockAds && OperatingSystem.IsAndroidVersionAtLeast(30)
                 ? AndroidContextAdFilter.TryRegister(this, request.ContextAdApplications ?? [], out contextAdFilter) : [];
             var sourceConfiguration = profileConfiguration.Build(serverAddress.ToString(), tun: true, splitTunnel: xrayPolicy,
@@ -604,17 +605,14 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
 
     private static void TerminateVpnProcess() => global::Android.OS.Process.KillProcess(global::Android.OS.Process.MyPid());
 
-    private string EnsureXrayAssets()
+    private string EnsureXrayAssets(CancellationToken token)
     {
         var directory = Path.Combine(FilesDir?.AbsolutePath ?? throw new InvalidOperationException("Каталог приложения Android недоступен."), "xray-assets");
         Directory.CreateDirectory(directory);
         foreach (var name in new[] { "geoip.dat", "geosite.dat" })
         {
-            var destination = Path.Combine(directory, name);
-            if (File.Exists(destination) && new FileInfo(destination).Length > 0) continue;
-            using var source = Assets?.Open(name) ?? throw new InvalidOperationException($"Ресурс Xray {name} отсутствует.");
-            using var target = File.Create(destination);
-            source.CopyTo(target);
+            XrayAssetCache.Ensure(Path.Combine(directory, name),
+                () => Assets?.Open(name) ?? throw new InvalidOperationException($"Ресурс Xray {name} отсутствует."), token);
         }
         return directory;
     }

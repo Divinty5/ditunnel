@@ -74,10 +74,18 @@ public sealed class WindowsNetworkClient(Func<SplitTunnelPolicy> split, Func<Con
         await startup.WaitAsync(token);
         try
         {
+            ObjectDisposedException.ThrowIf(disposed, this);
             if (pipe is { IsConnected: true }) return;
             if (broker is { HasExited: false })
                 throw new InvalidOperationException("Предыдущий сетевой модуль ещё восстанавливает сеть. Дождитесь его завершения.");
-            pipe?.Dispose(); broker?.Dispose();
+            NetworkResourceOwnership.Release(ref pipe);
+            NetworkResourceOwnership.Release(ref broker);
+            if (reader is not null)
+            {
+                var previousReader = reader;
+                reader = null;
+                await previousReader;
+            }
             var path = Path.Combine(AppContext.BaseDirectory, "Di-Tunnel.NetworkHost.exe");
             if (!File.Exists(path)) throw new InvalidOperationException("Сетевой модуль не найден. Пересоберите или переустановите Di-Tunnel.");
             var name = "DiTunnel.Network." + Guid.NewGuid().ToString("N");
@@ -102,7 +110,7 @@ public sealed class WindowsNetworkClient(Func<SplitTunnelPolicy> split, Func<Con
             NetworkPeer.Check(pipe, broker.Id, server: false);
             reader = ReadRepliesAsync(pipe);
         }
-        catch { pipe?.Dispose(); pipe = null; throw; }
+        catch { NetworkResourceOwnership.Release(ref pipe); throw; }
         finally { startup.Release(); }
     }
 
@@ -148,8 +156,9 @@ public sealed class WindowsNetworkClient(Func<SplitTunnelPolicy> split, Func<Con
     private async Task WriteAsync(NetworkRequest request, CancellationToken token)
     {
         await writing.WaitAsync(token);
-        try { await NetworkProtocol.WriteAsync(pipe ?? throw new IOException("Связь с сетевым модулем потеряна."), request, token); }
-        catch { pipe?.Dispose(); throw; } // A partial frame must never be reused.
+        var source = pipe;
+        try { await NetworkProtocol.WriteAsync(source ?? throw new IOException("Связь с сетевым модулем потеряна."), request, token); }
+        catch { if (source is not null) NetworkResourceOwnership.Release(ref pipe, source); throw; } // A partial frame must never be reused.
         finally { writing.Release(); }
     }
 
@@ -167,7 +176,7 @@ public sealed class WindowsNetworkClient(Func<SplitTunnelPolicy> split, Func<Con
         catch (Exception error) when (error is IOException or ObjectDisposedException or System.Text.Json.JsonException) { }
         finally
         {
-            source.Dispose();
+            NetworkResourceOwnership.Release(ref pipe, source);
             foreach (var completion in pending.Values)
                 completion.TrySetException(new IOException("Связь с сетевым модулем потеряна. Восстановление сети не подтверждено."));
             if (!closing)
@@ -185,11 +194,20 @@ public sealed class WindowsNetworkClient(Func<SplitTunnelPolicy> split, Func<Con
         try { await DisconnectAsync(); }
         finally
         {
-            disposed = true;
-            pipe?.Dispose();
-            if (reader is not null) await reader;
-            // Closing the pipe asks the independent broker to finish rollback; never kill it here.
-            broker?.Dispose();
+            await startup.WaitAsync();
+            try
+            {
+                disposed = true;
+                NetworkResourceOwnership.Release(ref pipe);
+                try { if (reader is not null) await reader; }
+                finally
+                {
+                    reader = null;
+                    // Closing the pipe asks the independent broker to finish rollback; never kill it here.
+                    NetworkResourceOwnership.Release(ref broker);
+                }
+            }
+            finally { startup.Release(); }
         }
     }
 }
