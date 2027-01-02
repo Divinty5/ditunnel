@@ -22,12 +22,14 @@ internal static class SettingsPage
         var networkSettingsChangedExplicitly = false;
         var isClosing = false;
         Action? saveSplitRules = null;
+        Action? saveAdRules = null;
         Action? refreshInstalledApplications = null;
         var expandedSections = new HashSet<string>(StringComparer.Ordinal);
         async Task GoBackAsync()
         {
             if (isClosing) return;
             isClosing = true;
+            saveAdRules?.Invoke();
             saveSplitRules?.Invoke();
             var networkSettingsChanged = networkSettingsChangedExplicitly || originalNetworkSettings != UserSettings.Current.NetworkSettingsFingerprint();
             owner.Content = originalContent;
@@ -72,6 +74,7 @@ internal static class SettingsPage
             language.SelectionChanged += (_, _) =>
             {
                 if (language.SelectedIndex < 0 || L.Languages[language.SelectedIndex].Code == UserSettings.Current.Language) return;
+                saveAdRules?.Invoke();
                 saveSplitRules?.Invoke();
                 UserSettings.Current.Language = L.Languages[language.SelectedIndex].Code;
                 // Updating Android's application locale recreates the Activity on API 33+.
@@ -147,6 +150,38 @@ internal static class SettingsPage
             };
             panel.Children.Add(blockAds);
             panel.Children.Add(Label("Известные рекламные и трекинговые домены блокируются даже в исключениях РТ. Домены общего назначения и CDN не блокируются целиком; для них действуют обычные правила маршрутизации. Реклама с тех же доменов, что и основной контент, может не блокироваться."));
+            refreshInstalledApplications = null;
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                var selectedAdApps = new HashSet<string>(UserSettings.Current.ContextAdApplications, StringComparer.Ordinal);
+                var adApps = new SplitTunnelApplicationList(selectedAdApps, vm.Platform.ReleaseTarget);
+                var adSearch = new TextBox { PlaceholderText = L.T("Поиск приложений"), HorizontalAlignment = HorizontalAlignment.Stretch };
+                adSearch.TextChanged += (_, _) => adApps.Filter(adSearch.Text);
+                var adRules = new StackPanel { Spacing = 8, Children =
+                {
+                    Label("Выберите приложения, в которых нужно дополнительно блокировать общие домены рекламных сетей. Остальные приложения не затрагиваются. Данные хранятся на устройстве."),
+                    Label("Работает только для приложений, трафик которых проходит через VPN. Может повлиять на встроенные сервисы Яндекса в выбранных приложениях."),
+                    adSearch, adApps,
+                    Button("Снять все галочки", () => { selectedAdApps.Clear(); adApps.RefreshSelection(); })
+                }};
+                var adSection = CreateSection("Дополнительная блокировка по приложениям", adRules);
+                adSection.IsExpanded = expandedSections.Contains("context-ads");
+                adSection.PropertyChanged += (_, change) =>
+                {
+                    if (change.Property != Expander.IsExpandedProperty) return;
+                    if (adSection.IsExpanded) expandedSections.Add("context-ads"); else expandedSections.Remove("context-ads");
+                };
+                adSection.IsVisible = blockAds.IsChecked == true;
+                blockAds.IsCheckedChanged += (_, _) => adSection.IsVisible = blockAds.IsChecked == true;
+                panel.Children.Add(adSection);
+                refreshInstalledApplications = () => adApps.SetApplications(installedApplications);
+                if (applicationsLoaded) refreshInstalledApplications();
+                saveAdRules = () =>
+                {
+                    UserSettings.Current.ContextAdApplications = selectedAdApps.OrderBy(id => id, StringComparer.Ordinal).ToList();
+                    Save();
+                };
+            }
             var killSwitch = killSwitchControl = new CheckBox { Content = L.T("Kill switch: блокировать трафик вне VPN"), IsChecked = UserSettings.Current.KillSwitchEnabled, IsEnabled = vm.Platform.SupportsKillSwitch };
             var allowLan = new CheckBox { Content = L.T("Разрешать локальную сеть при активном kill switch"), IsChecked = UserSettings.Current.AllowLocalNetwork, IsEnabled = vm.Platform.SupportsKillSwitch && UserSettings.Current.KillSwitchEnabled };
             void SaveProtection()
@@ -201,7 +236,7 @@ internal static class SettingsPage
                 var search = new TextBox { PlaceholderText = L.T("Поиск приложений"), HorizontalAlignment = HorizontalAlignment.Stretch };
                 splitRules.Children.Add(search);
                 applicationList = new SplitTunnelApplicationList(selectedApplications, vm.Platform.ReleaseTarget);
-                refreshInstalledApplications = () => applicationList.SetApplications(installedApplications);
+                refreshInstalledApplications += () => applicationList.SetApplications(installedApplications);
                 if (applicationsLoaded) refreshInstalledApplications();
                 search.TextChanged += (_, _) => applicationList.Filter(search.Text);
                 var autoSelectStatus = Label("");

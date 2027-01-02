@@ -49,9 +49,9 @@ internal static class AndroidVpnServiceBridge
         }
     }
 
-    public static Intent CreateStartIntent(Context context, ImportedProfile profile, SplitTunnelPolicy policy, bool blockAds, bool ipv4Only = true)
+    public static Intent CreateStartIntent(Context context, ImportedProfile profile, SplitTunnelPolicy policy, bool blockAds, bool ipv4Only = true, IReadOnlyList<string>? contextAdApplications = null)
     {
-        var request = new ServiceRequest(profile, policy.Mode, policy.Domains.ToArray(), policy.Processes.ToArray(), blockAds, blockAds, ipv4Only);
+        var request = new ServiceRequest(profile, policy.Mode, policy.Domains.ToArray(), policy.Processes.ToArray(), blockAds, blockAds, ipv4Only, contextAdApplications?.ToArray());
         return new Intent(context, typeof(DiTunnelVpnService)).SetAction(DiTunnelVpnService.ActionStart)
             .PutExtra(ExtraRequest, JsonSerializer.Serialize(request, AndroidJsonContext.Default.ServiceRequest));
     }
@@ -204,5 +204,5 @@ internal static class AndroidVpnServiceBridge
     }
 
     // StrictAdBlocking is retained for previously persisted VPN resume requests.
-    internal sealed record ServiceRequest(ImportedProfile Profile, SplitTunnelMode Mode, string[] Domains, string[] Processes, bool BlockAds, bool StrictAdBlocking, bool Ipv4Only = true);
+    internal sealed record ServiceRequest(ImportedProfile Profile, SplitTunnelMode Mode, string[] Domains, string[] Processes, bool BlockAds, bool StrictAdBlocking, bool Ipv4Only = true, string[]? ContextAdApplications = null);
 }

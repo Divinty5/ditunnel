@@ -61,6 +61,8 @@ public sealed class UserSettings
             .Select(value => ignoreCase ? value.Trim().ToLowerInvariant() : value.Trim()).Where(value => value.Length > 0)
             .Distinct(StringComparer.Ordinal).OrderBy(value => value, StringComparer.Ordinal));
         var protection = string.Join('|', KillSwitchEnabled, AllowLocalNetwork, BlockAdsEnabled, Ipv4Only, (int)SplitTunnelMode);
+        if (BlockAdsEnabled && (platform ?? App.Platform).ReleaseTarget is ReleaseTarget.AndroidArm64 or ReleaseTarget.AndroidArm32)
+            protection = string.Join('|', protection, Canonical(ContextAdApplications ?? [], false));
         var rules = GetSplitTunnelPolicy();
         return SplitTunnelMode == SplitTunnelMode.ProxyAll ? protection
             : string.Join('|', protection, Canonical(rules.Domains, true), Canonical(rules.Processes, !(platform ?? App.Platform).CaseSensitiveApplicationPaths));
@@ -85,6 +87,8 @@ public sealed class UserSettings
     public bool KillSwitchEnabled { get; set; }
     public bool RefreshSubscriptionsDirectly { get; set; }
     public bool BlockAdsEnabled { get; set; }
+    // Local package names only. Numeric Android UIDs are resolved anew for every VPN session.
+    public List<string> ContextAdApplications { get; set; } = [];
     public bool AllowLocalNetwork { get; set; }
     public bool StartWithWindows { get; set; }
     public bool StartMinimized { get; set; }
@@ -135,6 +139,7 @@ public sealed class UserSettings
         {
             var settings = JsonSerializer.Deserialize(File.ReadAllText(path), AppJsonContext.Default.UserSettings) ?? new();
             settings.SelectedServers ??= [];
+            settings.ContextAdApplications ??= [];
             if (settings.Language is not ("ru" or "en" or "es" or "zh-Hans")) settings.Language = "ru";
             if (settings.Theme is not ("system" or "dark" or "light")) settings.Theme = "system";
             if (settings.CloseAction is not ("ask" or "hide" or "exit")) settings.CloseAction = "ask";

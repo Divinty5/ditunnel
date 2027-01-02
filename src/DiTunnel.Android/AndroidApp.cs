@@ -44,7 +44,8 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<App.App>
             VpnPermissionCoordinator.Instance,
             () => App.UserSettings.Current.GetSplitTunnelPolicy(),
             () => App.UserSettings.Current.BlockAdsEnabled,
-            () => App.UserSettings.Current.Ipv4Only);
+            () => App.UserSettings.Current.Ipv4Only,
+            () => App.UserSettings.Current.ContextAdApplications);
         var store = new AndroidProfileStore(this);
         VpnQuickControls.Initialize(this, engine, store);
         App.App.CreateMainViewModel = () =>

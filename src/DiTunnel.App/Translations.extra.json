@@ -1,4 +1,7 @@
 {
+  "Additional blocking by app": {"es": "Bloqueo adicional por aplicación", "zh-Hans": "按应用额外拦截"},
+  "Select apps in which to additionally block shared advertising network domains. Other apps are unaffected. Selection stays on this device.": {"es": "Selecciona las aplicaciones en las que quieres bloquear también los dominios compartidos de redes publicitarias. Las demás aplicaciones no se ven afectadas. La selección se guarda en este dispositivo.", "zh-Hans": "选择需要额外拦截广告网络共用域名的应用。其他应用不受影响。选项仅保存在此设备上。"},
+  "Applies only to apps whose traffic goes through the VPN. May affect embedded Yandex services in selected apps.": {"es": "Solo se aplica a aplicaciones cuyo tráfico pasa por la VPN. Puede afectar a servicios de Yandex integrados en las aplicaciones seleccionadas.", "zh-Hans": "仅适用于流量经过 VPN 的应用。可能影响选定应用内嵌的 Yandex 服务。"},
   "Minimize and keep VPN running": {"es": "Minimizar y mantener la VPN", "zh-Hans": "最小化并保持 VPN 运行"},
   "Background UI terminations: ": {"es": "Finalizaciones de la interfaz en segundo plano: ", "zh-Hans": "后台界面终止次数："},
   "Last background UI termination: ": {"es": "Última finalización de la interfaz en segundo plano: ", "zh-Hans": "最近一次后台界面终止："},

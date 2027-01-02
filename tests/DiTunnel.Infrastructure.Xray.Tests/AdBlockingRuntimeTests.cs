@@ -80,7 +80,10 @@ public sealed class AdBlockingRuntimeTests
             await AssertAllowed(host, mode == SplitTunnelMode.ProxySelected);
         foreach (var host in new[] { "yastatic.net", "s3.yastatic.net" })
             await AssertAllowed(host, false);
-        foreach (var host in new[] { "adsdk.yandex.ru", "an.yandex.ru", "yandexadexchange.net", "adfox.ru", "ad.doubleclick.net" })
+        await AssertAllowed("example.oss-eu-central-1.aliyuncs.com", mode == SplitTunnelMode.ProxySelected);
+        foreach (var host in new[] { "adsdk.yandex.ru", "an.yandex.ru", "yandexadexchange.net", "adfox.ru", "ad.doubleclick.net",
+            "offerwall.yandex.net", "ad-host-backup-europe.oss-eu-central-1.aliyuncs.com",
+            "ad-host-backup-asia.oss-ap-southeast-1.aliyuncs.com", "ad-host-backup-america.oss-us-west-1.aliyuncs.com" })
         {
             await Assert.ThrowsAsync<HttpRequestException>(() => http.GetStringAsync("http://" + host + "/", token));
             Assert.False(direct.Pending());

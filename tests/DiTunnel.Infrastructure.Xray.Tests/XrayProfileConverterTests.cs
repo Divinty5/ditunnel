@@ -190,7 +190,9 @@ public sealed class XrayProfileConverterTests
         var dedicated = rules[0].GetProperty("domain").EnumerateArray().Select(x => x.GetString()).ToArray();
         Assert.Contains("geosite:category-ads-all", dedicated);
         foreach (var domain in new[] { "yandexadexchange.net", "adsdk.yandex.ru", "an.yandex.ru", "adfox.ru",
-            "tracking.intl.miui.com", "metok.sys.miui.com", "abtest.mistat.xiaomi.com" })
+            "tracking.intl.miui.com", "metok.sys.miui.com", "abtest.mistat.xiaomi.com",
+            "offerwall.yandex.net", "ad-host-backup-europe.oss-eu-central-1.aliyuncs.com",
+            "ad-host-backup-asia.oss-ap-southeast-1.aliyuncs.com", "ad-host-backup-america.oss-us-west-1.aliyuncs.com" })
             Assert.Contains("domain:" + domain, dedicated);
         Assert.DoesNotContain("domain:yandex.ru", dedicated);
         Assert.DoesNotContain("domain:yastatic.net", dedicated);
@@ -219,6 +221,12 @@ public sealed class XrayProfileConverterTests
     [Theory]
     [InlineData("adsdk.yandex.ru", "block")]
     [InlineData("an.yandex.ru", "block")]
+    [InlineData("offerwall.yandex.net", "block")]
+    [InlineData("ad-host-backup-europe.oss-eu-central-1.aliyuncs.com", "block")]
+    [InlineData("ad-host-backup-asia.oss-ap-southeast-1.aliyuncs.com", "block")]
+    [InlineData("ad-host-backup-america.oss-us-west-1.aliyuncs.com", "block")]
+    [InlineData("example.oss-eu-central-1.aliyuncs.com", "proxy")]
+    [InlineData("ad-host-backup-europe.oss-eu-central-1.aliyuncs.com.example.org", "proxy")]
     [InlineData("ya.ru", "direct")]
     [InlineData("maps.yandex.ru", "direct")]
     [InlineData("store.example.ru", "direct")]

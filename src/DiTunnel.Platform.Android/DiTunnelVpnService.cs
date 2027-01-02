@@ -190,7 +190,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             var saved = persisted ?? throw new InvalidOperationException("Сначала подключите VPN вручную, чтобы сохранить профиль для постоянного VPN.");
             if (stopRequested || destroyed) throw new System.OperationCanceledException();
             var request = (Profile: saved.Profile, SplitTunnelPolicy: new DiTunnel.Core.Connection.SplitTunnelPolicy(saved.Mode, saved.Domains, saved.Processes),
-                saved.BlockAds, saved.Ipv4Only);
+                saved.BlockAds, saved.Ipv4Only, saved.ContextAdApplications);
             SubscriptionAccess.EnsureAvailable(request.Profile);
             starting?.Dispose();
             starting = new CancellationTokenSource();
@@ -259,9 +259,11 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
 
             var xrayPolicy = PolicyForXray(request.SplitTunnelPolicy);
             var assetDirectory = request.BlockAds ? EnsureXrayAssets() : null;
-            var configuration = CreateAndroidConfiguration(
-                profileConfiguration.Build(serverAddress.ToString(), tun: true, splitTunnel: xrayPolicy, blockAds: request.BlockAds, dnsServers: dnsServers),
-                tunnel.Fd, assetDirectory);
+            var contextAdUids = request.BlockAds && OperatingSystem.IsAndroidVersionAtLeast(30)
+                ? AndroidContextAdFilter.TryRegister(this, request.ContextAdApplications ?? []) : [];
+            var sourceConfiguration = profileConfiguration.Build(serverAddress.ToString(), tun: true, splitTunnel: xrayPolicy,
+                blockAds: request.BlockAds, dnsServers: dnsServers, contextAdUids: contextAdUids);
+            var configuration = CreateAndroidConfiguration(sourceConfiguration, tunnel.Fd, assetDirectory);
             starting.Token.ThrowIfCancellationRequested();
             Stage(VpnStartupStage.Xray);
             xraySession = new AndroidXraySession(XrayRuntime, () => global::LibXray.LibXray.ResetDNS());
@@ -583,6 +585,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
         finally
         {
             xraySession = null;
+            if (clean) clean = AndroidContextAdFilter.TryUnregister();
             if (socketTracker is { } tracker) SocketState.Close(tracker, clean);
             socketTracker = null;
         }

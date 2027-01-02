@@ -1,4 +1,7 @@
 {
+  "Дополнительная блокировка по приложениям": "Additional blocking by app",
+  "Выберите приложения, в которых нужно дополнительно блокировать общие домены рекламных сетей. Остальные приложения не затрагиваются. Данные хранятся на устройстве.": "Select apps in which to additionally block shared advertising network domains. Other apps are unaffected. Selection stays on this device.",
+  "Работает только для приложений, трафик которых проходит через VPN. Может повлиять на встроенные сервисы Яндекса в выбранных приложениях.": "Applies only to apps whose traffic goes through the VPN. May affect embedded Yandex services in selected apps.",
   "Свернуть и оставить VPN": "Minimize and keep VPN running",
   "Фоновых завершений интерфейса: ": "Background UI terminations: ",
   "Последнее фоновое завершение: ": "Last background UI termination: ",

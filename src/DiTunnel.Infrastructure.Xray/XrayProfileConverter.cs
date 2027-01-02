@@ -23,7 +23,7 @@ public sealed record XrayProfileConfiguration(string ServerHost, ushort ServerPo
         var selected = servers.Where(value => !ipv4Only || IPAddress.TryParse(value, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork).ToArray();
         return selected.Length > 0 ? selected : ["1.1.1.1", "1.0.0.1"];
     }
-    public string Build(string serverAddress, bool tun, int proxyPort = 18080, SplitTunnelPolicy? splitTunnel = null, string? tunnelName = null, string? outboundSourceAddress = null, bool blockAds = false, IReadOnlyList<string>? dnsServers = null, bool enableSocksUdp = false, ProbeSocksCredentials? proxyCredentials = null)
+    public string Build(string serverAddress, bool tun, int proxyPort = 18080, SplitTunnelPolicy? splitTunnel = null, string? tunnelName = null, string? outboundSourceAddress = null, bool blockAds = false, IReadOnlyList<string>? dnsServers = null, bool enableSocksUdp = false, ProbeSocksCredentials? proxyCredentials = null, IReadOnlyList<int>? contextAdUids = null)
     {
         if (!tun) ArgumentNullException.ThrowIfNull(proxyCredentials);
         var outbound = (JsonObject)Outbound.DeepClone();
@@ -101,6 +101,12 @@ public sealed record XrayProfileConfiguration(string ServerHost, ushort ServerPo
                 "domain:adsdk.yandex.ru",
                 "domain:an.yandex.ru",
                 "domain:adfox.ru",
+                "domain:offerwall.yandex.net",
+                // BIGO Ads backup creative endpoints. Keep unrelated Aliyun OSS
+                // endpoints reachable; never block the shared aliyuncs.com suffix.
+                "domain:ad-host-backup-europe.oss-eu-central-1.aliyuncs.com",
+                "domain:ad-host-backup-asia.oss-ap-southeast-1.aliyuncs.com",
+                "domain:ad-host-backup-america.oss-us-west-1.aliyuncs.com",
                 // The main Xiaomi ad hosts are already in category-ads-all. These narrowly
                 // scoped MIUI/HyperOS telemetry hosts are not, while broader security,
                 // cloud, update and theme endpoints must remain reachable.
@@ -108,6 +114,20 @@ public sealed record XrayProfileConfiguration(string ServerHost, ushort ServerPo
                 "domain:metok.sys.miui.com",
                 "domain:abtest.mistat.xiaomi.com");
             rules.Add(new JsonObject { ["domain"] = blockedDomains, ["outboundTag"] = "block" });
+            // Shared domains may only be blocked for explicit local app selections.
+            // Effective Android UIDs are session-local and never persisted as rules.
+            var contextualProcesses = (contextAdUids ?? []).Where(uid => uid >= 10000).Distinct()
+                .Select(uid => (JsonNode?)uid.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            if (tun && contextualProcesses.Length > 0)
+            {
+                outbounds.Add(new JsonObject { ["tag"] = "context-ad-block", ["protocol"] = "blackhole" });
+                rules.Add(new JsonObject
+                {
+                    ["domain"] = new JsonArray("full:yandex.ru", "full:yandex.com", "domain:strm.yandex.ru", "domain:strm.yandex.net"),
+                    ["process"] = new JsonArray(contextualProcesses),
+                    ["outboundTag"] = "context-ad-block"
+                });
+            }
         }
         AddSplitRules();
         var result = new JsonObject

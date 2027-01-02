@@ -14,6 +14,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     private readonly Func<SplitTunnelPolicy> splitTunnelPolicy;
     private readonly Func<bool> blockAds;
     private readonly Func<bool> ipv4Only;
+    private readonly Func<IReadOnlyList<string>> contextAdApplications;
     private readonly SemaphoreSlim lifecycle = new(1, 1);
     private readonly object connectionLock = new();
     private CancellationTokenSource? pendingConnection;
@@ -31,7 +32,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     private VpnStatus status;
     private bool disposed;
 
-    public AndroidVpnEngine(Context context, IAndroidVpnPermissionRequester permissionRequester, Func<SplitTunnelPolicy>? splitTunnelPolicy = null, Func<bool>? blockAds = null, Func<bool>? ipv4Only = null)
+    public AndroidVpnEngine(Context context, IAndroidVpnPermissionRequester permissionRequester, Func<SplitTunnelPolicy>? splitTunnelPolicy = null, Func<bool>? blockAds = null, Func<bool>? ipv4Only = null, Func<IReadOnlyList<string>>? contextAdApplications = null)
     {
         this.context = context.ApplicationContext
             ?? throw new InvalidOperationException("Android ApplicationContext недоступен.");
@@ -39,6 +40,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         this.splitTunnelPolicy = splitTunnelPolicy ?? (() => SplitTunnelPolicy.Default);
         this.blockAds = blockAds ?? (() => false);
         this.ipv4Only = ipv4Only ?? (() => true);
+        this.contextAdApplications = contextAdApplications ?? (() => []);
         status = AndroidVpnRuntimeState.ReadStatus(this.context);
         activeProfile = AndroidVpnRuntimeState.ReadActiveProfile(this.context);
         AndroidVpnServiceBridge.Register(this.context);
@@ -305,7 +307,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         try
         {
             cleanup.Starting();
-            context.StartForegroundService(AndroidVpnServiceBridge.CreateStartIntent(context, profile, splitTunnelPolicy(), blockAds(), ipv4Only()));
+            context.StartForegroundService(AndroidVpnServiceBridge.CreateStartIntent(context, profile, splitTunnelPolicy(), blockAds(), ipv4Only(), contextAdApplications()));
             VpnStatus started;
             try { started = await completion.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken); }
             catch (TimeoutException)
