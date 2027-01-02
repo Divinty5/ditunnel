@@ -192,6 +192,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             if (stopRequested || destroyed) throw new System.OperationCanceledException();
             var request = (Profile: saved.Profile, SplitTunnelPolicy: new DiTunnel.Core.Connection.SplitTunnelPolicy(saved.Mode, saved.Domains, saved.Processes),
                 saved.BlockAds, saved.Ipv4Only, saved.ContextAdApplications);
+            AndroidSplitTunnelPolicy.Validate(request.SplitTunnelPolicy);
             SubscriptionAccess.EnsureAvailable(request.Profile);
             starting?.Dispose();
             starting = new CancellationTokenSource();
@@ -291,9 +292,10 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             var failure = error is SubscriptionExhaustedException ? null
                 : AndroidProbePolicy.StartupFailure(error, startupStage.ToString(), startupWatch.Elapsed.TotalMilliseconds);
             if (failure is not null) failure = ProbePolicy.WithAwgHandshake(failure, handshake);
-            var message = failure is null ? SubscriptionAccess.ExhaustedMessage
+            var message = error is AndroidSplitTunnelConfigurationException configurationError ? configurationError.Message
+                : failure is null ? SubscriptionAccess.ExhaustedMessage
                 : $"Не удалось запустить Android VPN. {failure.Message}";
-            if (error is not SubscriptionExhaustedException && !manualRequest && OwnsRecovery && PersistedRequestAvailable()) _ = RestartForRecoveryAsync();
+            if (error is not (SubscriptionExhaustedException or AndroidSplitTunnelConfigurationException) && !manualRequest && OwnsRecovery && PersistedRequestAvailable()) _ = RestartForRecoveryAsync();
             else
             {
                 var wasStopping = stopRequested;
@@ -476,12 +478,8 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
         if (policy.Mode == DiTunnel.Core.Connection.SplitTunnelMode.ProxyAll) return;
         var packageNames = policy.Processes.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal).ToList();
         if (packageNames.Count == 0) return;
-        // With an allow-list Android otherwise routes Di-Tunnel itself outside the VPN. libXray
-        // still calls ProtectFd for its outbound sockets and treats Android's `false` as fatal.
-        // Include the service package so ProtectFd can explicitly move those sockets outside TUN.
-        if (policy.Mode == DiTunnel.Core.Connection.SplitTunnelMode.ProxySelected && !string.IsNullOrWhiteSpace(ownPackageName))
-            packageNames.Add(ownPackageName);
-        foreach (var packageName in packageNames.Distinct(StringComparer.Ordinal))
+        var added = 0;
+        foreach (var packageName in packageNames.Where(name => policy.Mode != SplitTunnelMode.ProxySelected || !string.Equals(name, ownPackageName, StringComparison.Ordinal)))
         {
             try
             {
@@ -489,20 +487,19 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
                     builder.AddDisallowedApplication(packageName);
                 else
                     builder.AddAllowedApplication(packageName);
+                added++;
             }
             catch (PackageManager.NameNotFoundException) { }
         }
+        AndroidSplitTunnelPolicy.ValidateSelectedApplications(policy, added);
+        // Include Di-Tunnel itself so ProtectFd can move its outbound sockets outside TUN.
+        // Never allow only the service package when all user-selected apps were removed.
+        if (policy.Mode == DiTunnel.Core.Connection.SplitTunnelMode.ProxySelected && !string.IsNullOrWhiteSpace(ownPackageName))
+            builder.AddAllowedApplication(ownPackageName);
     }
 
-    private static DiTunnel.Core.Connection.SplitTunnelPolicy PolicyForXray(DiTunnel.Core.Connection.SplitTunnelPolicy policy)
-    {
-        // Android's allow-list already limits TUN to the selected applications. Those packets
-        // must then use Xray's proxy by default; package names cannot be matched as desktop
-        // process names inside a TUN inbound.
-        if (policy.Mode == DiTunnel.Core.Connection.SplitTunnelMode.ProxySelected && policy.Processes.Count > 0)
-            return DiTunnel.Core.Connection.SplitTunnelPolicy.Default;
-        return new(policy.Mode, policy.Domains, []);
-    }
+    private static DiTunnel.Core.Connection.SplitTunnelPolicy PolicyForXray(DiTunnel.Core.Connection.SplitTunnelPolicy policy) =>
+        AndroidSplitTunnelPolicy.ForXray(policy);
 
     private async Task StopTunnelAsync(bool stopService)
     {

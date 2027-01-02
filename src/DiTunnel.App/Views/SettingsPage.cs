@@ -21,7 +21,7 @@ internal static class SettingsPage
         var originalNetworkSettings = UserSettings.Current.NetworkSettingsFingerprint();
         var networkSettingsChangedExplicitly = false;
         var isClosing = false;
-        Action? saveSplitRules = null;
+        Func<bool>? saveSplitRules = null;
         Action? saveAdRules = null;
         Action? refreshInstalledApplications = null;
         var expandedSections = new HashSet<string>(StringComparer.Ordinal);
@@ -29,8 +29,8 @@ internal static class SettingsPage
         {
             if (isClosing) return;
             isClosing = true;
+            if (saveSplitRules?.Invoke() == false) { isClosing = false; return; }
             saveAdRules?.Invoke();
-            saveSplitRules?.Invoke();
             var networkSettingsChanged = networkSettingsChangedExplicitly || originalNetworkSettings != UserSettings.Current.NetworkSettingsFingerprint();
             owner.Content = originalContent;
             AppBackNavigation.Clear();
@@ -74,8 +74,12 @@ internal static class SettingsPage
             language.SelectionChanged += (_, _) =>
             {
                 if (language.SelectedIndex < 0 || L.Languages[language.SelectedIndex].Code == UserSettings.Current.Language) return;
+                if (saveSplitRules?.Invoke() == false)
+                {
+                    language.SelectedIndex = L.Languages.ToList().FindIndex(item => item.Code == UserSettings.Current.Language);
+                    return;
+                }
                 saveAdRules?.Invoke();
-                saveSplitRules?.Invoke();
                 UserSettings.Current.Language = L.Languages[language.SelectedIndex].Code;
                 // Updating Android's application locale recreates the Activity on API 33+.
                 // The Avalonia UI has its own live translations, so refresh those in place.
@@ -221,6 +225,7 @@ internal static class SettingsPage
             };
             panel.Children.Add(directSubscriptions);
             BeginSection("Раздельное туннелирование");
+            var splitSection = (Expander)sections.Children[sections.Children.Count - 1];
             var splitMode = new ComboBox { ItemsSource = new[] { L.T("Всё через VPN"), L.T("Обход выбранных"), L.T("Только выбранные через VPN") }, SelectedIndex = vm.Platform.SupportsAdvancedNetworkSettings ? (int)UserSettings.Current.SplitTunnelMode : 0, IsEnabled = vm.Platform.SupportsAdvancedNetworkSettings };
             var activeMode = UserSettings.Current.SplitTunnelMode == SplitTunnelMode.ProxySelected ? SplitTunnelMode.ProxySelected : SplitTunnelMode.BypassSelected;
             var domains = new TextBox { Text = splitDraft.DomainText(activeMode), AcceptsReturn = true, MinHeight = 72, PlaceholderText = L.T(OperatingSystem.IsLinux() ? "Домены или IP-адреса, по одному в строке" : "Домены или IPv4-адреса, по одному в строке") };
@@ -286,8 +291,14 @@ internal static class SettingsPage
                 splitRules.Children.Add(autoSelectStatus);
                 splitRules.Children.Add(applicationList);
             }
+            var androidSplitHint = Label(AndroidSplitTunnelPolicy.MixedRulesMessage);
+            splitRules.Children.Insert(0, androidSplitHint);
             void CaptureDraft() => splitDraft.Capture(activeMode, domains.Text, selectedApplications);
-            void UpdateSplitRulesVisibility() => splitRules.IsVisible = splitMode.SelectedIndex != (int)SplitTunnelMode.ProxyAll;
+            void UpdateSplitRulesVisibility()
+            {
+                splitRules.IsVisible = splitMode.SelectedIndex != (int)SplitTunnelMode.ProxyAll;
+                androidSplitHint.IsVisible = OperatingSystem.IsAndroid() && splitMode.SelectedIndex == (int)SplitTunnelMode.ProxySelected;
+            }
             splitMode.SelectionChanged += (_, _) =>
             {
                 CaptureDraft();
@@ -305,10 +316,18 @@ internal static class SettingsPage
             panel.Children.Add(splitMode); panel.Children.Add(splitRules);
             saveSplitRules = () =>
             {
-                if (!vm.Platform.SupportsAdvancedNetworkSettings) return;
+                if (!vm.Platform.SupportsAdvancedNetworkSettings) return true;
                 CaptureDraft();
-                splitDraft.ApplyTo(UserSettings.Current, (SplitTunnelMode)Math.Max(0, splitMode.SelectedIndex));
+                var selectedMode = (SplitTunnelMode)Math.Max(0, splitMode.SelectedIndex);
+                if (OperatingSystem.IsAndroid() && AndroidSplitTunnelPolicy.HasMixedProxySelectedRules(splitDraft.PolicyFor(selectedMode)))
+                {
+                    splitSection.IsExpanded = true;
+                    status.Text = L.T(AndroidSplitTunnelPolicy.MixedRulesMessage);
+                    return false;
+                }
+                splitDraft.ApplyTo(UserSettings.Current, selectedMode);
                 try { UserSettings.Current.Save(); status.Text = L.T("Правила будут применены при следующем подключении VPN."); } catch { status.Text = L.T("Не удалось сохранить настройки."); }
+                return true;
             };
             var serviceActions = new WrapPanel { IsVisible = !OperatingSystem.IsAndroid() };
             if (App.ReadPreviousExitReport is { } readExitReport)

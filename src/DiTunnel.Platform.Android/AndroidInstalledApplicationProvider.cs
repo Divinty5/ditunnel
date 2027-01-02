@@ -7,13 +7,8 @@ namespace DiTunnel.Platform.Android;
 public sealed class AndroidInstalledApplicationProvider(Context context) : IInstalledApplicationProvider
 {
     private readonly Context context = context.ApplicationContext ?? context;
-    private Task<IReadOnlyList<InstalledApplication>>? cachedApplications;
-
-    public Task<IReadOnlyList<InstalledApplication>> GetInstalledApplicationsAsync(CancellationToken cancellationToken = default)
-    {
-        cachedApplications ??= Task.Run(LoadApplications);
-        return cachedApplications.WaitAsync(cancellationToken);
-    }
+    public Task<IReadOnlyList<InstalledApplication>> GetInstalledApplicationsAsync(CancellationToken cancellationToken = default) =>
+        InstalledApplicationDiscovery.LoadFreshAsync(LoadApplications, cancellationToken);
 
     private IReadOnlyList<InstalledApplication> LoadApplications()
     {

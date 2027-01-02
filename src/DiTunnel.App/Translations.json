@@ -1,4 +1,6 @@
 {
+  "В Android в режиме «Только выбранные через VPN» выберите либо домены/IP, либо приложения, но не оба списка одновременно.": "On Android, in Only selected through VPN mode, choose either domains/IP addresses or apps, not both lists at once.",
+  "Ни одно из выбранных для VPN приложений не установлено. Проверьте список приложений в настройках.": "None of the apps selected for VPN are installed. Check the app list in settings.",
   "Дополнительная блокировка по приложениям": "Additional blocking by app",
   "Выберите приложения, в которых нужно дополнительно блокировать общие домены рекламных сетей. Остальные приложения не затрагиваются. Данные хранятся на устройстве.": "Select apps in which to additionally block shared advertising network domains. Other apps are unaffected. Selection stays on this device.",
   "Работает только для приложений, трафик которых проходит через VPN. Может повлиять на встроенные сервисы Яндекса в выбранных приложениях.": "Applies only to apps whose traffic goes through the VPN. May affect embedded Yandex services in selected apps.",

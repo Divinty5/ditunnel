@@ -32,6 +32,8 @@ internal static class AndroidProbePolicy
     internal static ServerProbeResult StartupFailure(Exception error, string stage, double milliseconds)
     {
         var result = Failure(error, stage, "Запуск VPN", milliseconds);
+        if (error is AndroidSplitTunnelConfigurationException configurationError)
+            return result with { Message = configurationError.Message };
         return result.Diagnostics?.ErrorType is "Internal" or "Runtime" or "RuntimeApi" or "RuntimeAssets" or "ServiceStopped"
             ? result with { IsDeferred = true } : result;
     }

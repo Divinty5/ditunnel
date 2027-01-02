@@ -26,6 +26,10 @@ internal sealed class SplitTunnelRulesDraft
         rules[mode] = (NormalizeDomains(domains), applications.ToArray());
     }
 
+    public SplitTunnelPolicy PolicyFor(SplitTunnelMode mode) => mode == SplitTunnelMode.ProxyAll
+        ? SplitTunnelPolicy.Default
+        : new(mode, rules[mode].Domains, rules[mode].Applications);
+
     public void ApplyTo(UserSettings settings, SplitTunnelMode selectedMode)
     {
         settings.SplitTunnelMode = selectedMode;
