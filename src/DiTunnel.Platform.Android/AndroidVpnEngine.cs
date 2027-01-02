@@ -125,8 +125,9 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
 
     public async Task ConnectAsync(ImportedProfile profile, CancellationToken cancellationToken = default)
     {
-        SubscriptionAccess.EnsureAvailable(profile);
         ArgumentNullException.ThrowIfNull(profile);
+        SubscriptionAccess.EnsureAvailable(profile);
+        AndroidSplitTunnelPolicy.Validate(splitTunnelPolicy());
         CancelRecovery();
         await lifecycle.WaitAsync(cancellationToken);
         using var operation = BeginConnection(cancellationToken);
@@ -194,8 +195,9 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
 
     public async Task SwitchAsync(ImportedProfile profile, CancellationToken cancellationToken = default)
     {
-        SubscriptionAccess.EnsureAvailable(profile);
         ArgumentNullException.ThrowIfNull(profile);
+        SubscriptionAccess.EnsureAvailable(profile);
+        AndroidSplitTunnelPolicy.Validate(splitTunnelPolicy());
         CancelRecovery();
         await lifecycle.WaitAsync(cancellationToken);
         using var operation = BeginConnection(cancellationToken);
