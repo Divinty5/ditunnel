@@ -22,10 +22,12 @@ internal static class AndroidVpnServiceBridge
     private static TaskCompletionSource<VpnStatus>? startCompletion;
     internal const string ExtraStopRequest = "stop_request";
     private const string ExtraXrayStopped = "xray_stopped";
+    private const string ExtraStoppedPid = "stopped_pid";
     private static AndroidStopRequest? pendingStop;
     private static StatusReceiver? receiver;
     private static readonly Dictionary<string, TaskCompletionSource<(int Pid, ProbeSocketDiagnostics Snapshot)>> socketRequests = [];
     public static event EventHandler<VpnStatus>? StatusReceived;
+    internal static event Action? ExternalStopReceived;
 
     public static bool Register(Context context)
     {
@@ -132,6 +134,7 @@ internal static class AndroidVpnServiceBridge
     {
         using var intent = new Intent(action).SetPackage(context.PackageName).PutExtra(ExtraMessage, message);
         if (stopRequest is not null) intent.PutExtra(ExtraStopRequest, stopRequest);
+        if (action == ActionStopped) intent.PutExtra(ExtraStoppedPid, global::Android.OS.Process.MyPid());
         if (xrayStopped is { } stopped) intent.PutExtra(ExtraXrayStopped, stopped);
         if (failure is not null) intent.PutExtra(ExtraProbe, JsonSerializer.Serialize(failure, DiTunnelJsonContext.Default.ServerProbeResult));
         // A sender may exit only after all receivers processed the reply. A fixed
@@ -172,6 +175,7 @@ internal static class AndroidVpnServiceBridge
             var failure = action is ActionStartFailed or ActionStarted ? ReadProbe(intent) : null;
             TaskCompletionSource<VpnStatus>? completion;
             VpnStatus status;
+            var externalStop = false;
             lock (Sync)
             {
                 if (action == ActionRecovering)
@@ -181,10 +185,20 @@ internal static class AndroidVpnServiceBridge
                 }
                 else if (action == ActionStopped)
                 {
-                    if (intent.GetStringExtra(ExtraStopRequest) is { } id &&
-                        pendingStop?.Confirm(id, intent.HasExtra(ExtraXrayStopped)
+                    var id = intent.GetStringExtra(ExtraStopRequest);
+                    if (id is not null && pendingStop?.Confirm(id, intent.HasExtra(ExtraXrayStopped)
                             ? intent.GetBooleanExtra(ExtraXrayStopped, false) : null) != true) return;
-                    completion = null;
+                    if (id is null)
+                    {
+                        if (context is null || !AndroidControlActions.IsCurrentExternalStop(id,
+                                intent.GetIntExtra(ExtraStoppedPid, 0), AndroidVpnRuntimeState.ProcessId(context))) return;
+                        externalStop = true;
+                        // Do not leave an old native START completion that could
+                        // be satisfied by a subsequent session.
+                        completion = startCompletion;
+                        startCompletion = null;
+                    }
+                    else completion = null;
                     status = new(VpnConnectionState.Disconnected, message);
                 }
                 else
@@ -198,6 +212,7 @@ internal static class AndroidVpnServiceBridge
                             ? $"{message}\n{diagnostics.ToDisplayString()}" : message);
                 }
             }
+            if (externalStop) ExternalStopReceived?.Invoke();
             completion?.TrySetResult(status);
             StatusReceived?.Invoke(null, status);
         }

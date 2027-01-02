@@ -2,6 +2,7 @@ using System.Net;
 using Android.Content;
 using Android.Content.PM;
 using Android.Net;
+using DiTunnel.Core.Connection;
 
 namespace DiTunnel.Platform.Android;
 
@@ -11,11 +12,13 @@ namespace DiTunnel.Platform.Android;
 internal sealed class AndroidContextAdFilter(ConnectivityManager connectivity, PackageManager packages,
     IReadOnlyDictionary<int, string> selected) : Java.Lang.Object, global::LibXray.IProcessFinder
 {
-    private static AndroidContextAdFilter? active;
+    private static readonly AndroidCallbackLease<AndroidContextAdFilter> Registration = new();
 
-    internal static int[] TryRegister(Context context, IReadOnlyList<string> selectedPackages)
+    internal static int[] TryRegister(Context context, IReadOnlyList<string> selectedPackages,
+        out AndroidContextAdFilter? owner)
     {
-        if (!OperatingSystem.IsAndroidVersionAtLeast(30) || selectedPackages.Count == 0 || active is not null)
+        owner = null;
+        if (!OperatingSystem.IsAndroidVersionAtLeast(30) || selectedPackages.Count == 0)
             return [];
         if (context.GetSystemService(Context.ConnectivityService) is not ConnectivityManager connectivity ||
             context.PackageManager is not { } packages) return [];
@@ -38,16 +41,20 @@ internal sealed class AndroidContextAdFilter(ConnectivityManager connectivity, P
             catch (Exception) { /* Uninstalled, hidden, or unavailable package. */ }
         }
         if (selected.Count == 0) return [];
+        owner = new AndroidContextAdFilter(connectivity, packages, selected);
         try
         {
-            active = new AndroidContextAdFilter(connectivity, packages, selected);
-            global::LibXray.LibXray.RegisterProcessFinder(active, (long)global::Android.OS.Build.VERSION.SdkInt);
-            return selected.Keys.Order().ToArray();
+            return Registration.TryOpen(owner, filter => global::LibXray.LibXray.RegisterProcessFinder(
+                filter, (long)global::Android.OS.Build.VERSION.SdkInt), Cleanup)
+                ? selected.Keys.Order().ToArray() : [];
         }
-        catch (Exception)
+        catch
         {
-            TryUnregister();
-            return [];
+            // A stale or poisoned registration prevents starting another native
+            // session. The new object was never handed to the native runtime.
+            owner.Dispose();
+            owner = null;
+            throw;
         }
     }
 
@@ -57,17 +64,13 @@ internal sealed class AndroidContextAdFilter(ConnectivityManager connectivity, P
         return owners is { Length: 1 } && string.Equals(owners[0], package, StringComparison.Ordinal);
     }
 
-    internal static bool TryUnregister()
+    internal static bool TryUnregister(AndroidContextAdFilter? owner) => Registration.Close(owner, Cleanup);
+
+    private static bool Cleanup(AndroidContextAdFilter owner)
     {
-        if (active is null) return true;
-        try
-        {
-            global::LibXray.LibXray.RegisterProcessFinder(null, 0);
-            active.Dispose();
-            active = null;
-            return true;
-        }
-        catch (Exception) { return false; }
+        global::LibXray.LibXray.RegisterProcessFinder(null, 0);
+        owner.Dispose();
+        return true;
     }
 
     public long FindProcessByConnection(string? network, string? srcIp, long srcPort, string? destIp, long destPort)

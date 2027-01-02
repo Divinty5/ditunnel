@@ -24,6 +24,8 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<App.App>
         // Keystore and system services become available in OnCreate.
         AndroidLocalization.Translate = text => App.L.Translate(text,
             App.UserSettings.Load(Path.Combine(App.UserSettings.DataDirectory, "settings.json")).Language);
+        AndroidVpnResumePolicyProvider.ReadCurrent = () => App.UserSettings.ReadAndroidNetworkSettings(
+            Path.Combine(App.AppPaths.ConfigDirectory, "settings.json"));
         // VpnService and probes have isolated processes. Only the UI process owns the
         // engine facade, widget controller and selected profile. VpnService owns
         // background restoration, including when this process is not running.

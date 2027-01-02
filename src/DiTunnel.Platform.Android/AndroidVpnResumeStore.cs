@@ -26,7 +26,19 @@ internal sealed class AndroidVpnResumeStore(Context context)
         if (!File.Exists(PathFor)) return null;
         var request = JsonSerializer.Deserialize(AndroidProfileStore.Decrypt(File.ReadAllBytes(PathFor)), AndroidJsonContext.Default.ServiceRequest);
         // Deleting a profile must also prevent unattended reuse of its old credentials.
-        return request is not null && new AndroidProfileStore(context).Load().Any(profile =>
-            profile.SourceId == request.Profile.SourceId && profile.Content == request.Profile.Content) ? request : null;
+        if (request is null || !new AndroidProfileStore(context).Load().Any(profile =>
+            profile.SourceId == request.Profile.SourceId && profile.Content == request.Profile.Content)) return null;
+        // The encrypted request owns the previously selected profile, not the
+        // current network policy. Atomically re-read the on-disk settings written
+        // by the UI; a disconnected settings edit may be newer than this snapshot.
+        var current = AndroidVpnResumePolicyProvider.ReadCurrent?.Invoke()
+            ?? throw new InvalidOperationException("Android VPN settings provider is unavailable.");
+        return request with
+        {
+            Mode = current.Split.Mode, Domains = current.Split.Domains.ToArray(),
+            Processes = current.Split.Processes.ToArray(), BlockAds = current.BlockAds,
+            StrictAdBlocking = current.BlockAds, Ipv4Only = current.Ipv4Only,
+            ContextAdApplications = current.ContextAdApplications.ToArray()
+        };
     }
 }

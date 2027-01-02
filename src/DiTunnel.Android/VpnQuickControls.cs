@@ -13,7 +13,7 @@ namespace DiTunnel.Android;
 
 internal static class VpnQuickControls
 {
-    public const string ToggleAction = "com.divintyinteractive.ditunnel.control.TOGGLE";
+    public const string ToggleAction = AndroidControlActions.Toggle;
     public const string SelectAction = "com.divintyinteractive.ditunnel.control.SELECT";
     public const string RecoverAction = "com.divintyinteractive.ditunnel.control.RECOVER";
     public static Task RecoverAsync(int requestedProcessId = 0, long boundNetwork = 0) =>
@@ -199,7 +199,7 @@ internal static class VpnQuickControls
     {
         // The original connect command owns Gate while it retries. STOP must
         // cancel it before acquiring that gate, just like DisconnectAsync does.
-        if (action == ToggleAction && Status.State is VpnConnectionState.Connecting or VpnConnectionState.Reconnecting)
+        if (AndroidControlActions.ShouldDisconnectBeforeGate(action, Status.State))
         {
             try { await engine.DisconnectAsync(); }
             catch { ShowMessage("Не удалось отключить VPN; повторите отключение."); }

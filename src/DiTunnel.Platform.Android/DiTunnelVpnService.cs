@@ -39,6 +39,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
     private static readonly AndroidXraySocketControllerState SocketState = new();
     private static readonly XrayDialerController SocketController = new();
     private AndroidSocketBindingTracker? socketTracker;
+    private AndroidContextAdFilter? contextAdFilter;
     private AndroidXraySession? xraySession;
     private volatile bool xrayRunning;
     private volatile bool destroyed;
@@ -260,7 +261,7 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
             var xrayPolicy = PolicyForXray(request.SplitTunnelPolicy);
             var assetDirectory = request.BlockAds ? EnsureXrayAssets() : null;
             var contextAdUids = request.BlockAds && OperatingSystem.IsAndroidVersionAtLeast(30)
-                ? AndroidContextAdFilter.TryRegister(this, request.ContextAdApplications ?? []) : [];
+                ? AndroidContextAdFilter.TryRegister(this, request.ContextAdApplications ?? [], out contextAdFilter) : [];
             var sourceConfiguration = profileConfiguration.Build(serverAddress.ToString(), tun: true, splitTunnel: xrayPolicy,
                 blockAds: request.BlockAds, dnsServers: dnsServers, contextAdUids: contextAdUids);
             var configuration = CreateAndroidConfiguration(sourceConfiguration, tunnel.Fd, assetDirectory);
@@ -536,8 +537,11 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
 
     private Notification.Action CreateStopAction()
     {
-        var stopIntent = new Intent(this, typeof(DiTunnelVpnService)).SetAction(ActionStop);
-        var stopPendingIntent = PendingIntent.GetService(
+        // The control process owns START, verification and the entire retry loop.
+        // Stopping only the isolated VPN service leaves that loop free to retry.
+        var stopIntent = new Intent().SetComponent(new ComponentName(PackageName!,
+            "com.divintyinteractive.ditunnel.VpnControlService")).SetAction(AndroidControlActions.Disconnect);
+        var stopPendingIntent = PendingIntent.GetForegroundService(
             this,
             0,
             stopIntent,
@@ -585,7 +589,8 @@ public sealed class DiTunnelVpnService : global::Android.Net.VpnService
         finally
         {
             xraySession = null;
-            if (clean) clean = AndroidContextAdFilter.TryUnregister();
+            if (clean) clean = AndroidContextAdFilter.TryUnregister(contextAdFilter);
+            contextAdFilter = null;
             if (socketTracker is { } tracker) SocketState.Close(tracker, clean);
             socketTracker = null;
         }

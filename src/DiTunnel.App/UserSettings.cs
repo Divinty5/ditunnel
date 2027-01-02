@@ -133,11 +133,13 @@ public sealed class UserSettings
         .FirstOrDefault(item => item.Key == App.Platform.VersionMetadataKey)?.Value
         ?? typeof(UserSettings).Assembly.GetName().Version?.ToString(3) ?? "0.5.13";
 
-    public static UserSettings Load(string path)
+    public static UserSettings Load(string path, bool requireValid = false)
     {
         try
         {
-            var settings = JsonSerializer.Deserialize(File.ReadAllText(path), AppJsonContext.Default.UserSettings) ?? new();
+            var settings = JsonSerializer.Deserialize(File.ReadAllText(path), AppJsonContext.Default.UserSettings);
+            if (settings is null && requireValid) throw new InvalidDataException("Invalid VPN settings.");
+            settings ??= new();
             settings.SelectedServers ??= [];
             settings.ContextAdApplications ??= [];
             if (settings.Language is not ("ru" or "en" or "es" or "zh-Hans")) settings.Language = "ru";
@@ -150,7 +152,17 @@ public sealed class UserSettings
                 settings.SetSplitTunnelRules(settings.SplitTunnelMode, settings.SplitTunnelDomains, settings.SplitTunnelProcesses);
             return settings;
         }
-        catch { return new(); }
+        catch when (!requireValid) { return new(); }
+    }
+
+    public static AndroidVpnNetworkSettings ReadAndroidNetworkSettings(string path)
+    {
+        // Do not fall back to defaults for an unreadable saved policy: Always-on
+        // must not silently change routing or protection after a settings error.
+        var settings = Load(path, requireValid: true);
+        if (!Enum.IsDefined(settings.SplitTunnelMode)) throw new InvalidDataException("Invalid VPN routing mode.");
+        return new(settings.GetSplitTunnelPolicy(), settings.BlockAdsEnabled, settings.Ipv4Only,
+            settings.ContextAdApplications.ToArray());
     }
 
     public void Save(string? path = null)

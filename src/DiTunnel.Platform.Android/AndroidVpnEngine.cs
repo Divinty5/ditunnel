@@ -31,6 +31,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
     private ImportedProfile? activeProfile;
     private VpnStatus status;
     private bool disposed;
+    private int explicitDisconnects;
 
     public AndroidVpnEngine(Context context, IAndroidVpnPermissionRequester permissionRequester, Func<SplitTunnelPolicy>? splitTunnelPolicy = null, Func<bool>? blockAds = null, Func<bool>? ipv4Only = null, Func<IReadOnlyList<string>>? contextAdApplications = null)
     {
@@ -45,6 +46,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         activeProfile = AndroidVpnRuntimeState.ReadActiveProfile(this.context);
         AndroidVpnServiceBridge.Register(this.context);
         AndroidVpnServiceBridge.StatusReceived += OnServiceStatusReceived;
+        AndroidVpnServiceBridge.ExternalStopReceived += OnExternalStopReceived;
         networkRecovery = new(this.context.GetSystemService(Context.ConnectivityService) as ConnectivityManager);
         journey = new(AndroidNetworkJourney.PathFor(this.context, service: false));
         journey.Status(status);
@@ -66,7 +68,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         }
     }
     public ImportedProfile? ActiveProfile => activeProfile;
-    public bool CanRecoverAfterSystemStop => !disposed && pendingConnection is null
+    public bool CanRecoverAfterSystemStop => !disposed && Volatile.Read(ref explicitDisconnects) == 0 && pendingConnection is null
         && AndroidVpnRuntimeState.ServiceOwnsRecovery(context) && !AndroidVpnRuntimeState.IsVpnProcessAlive(context);
     public bool RequiresAdministrator => false;
     public bool IsNetworkProtectionActive => AndroidVpnRuntimeState.IsVpnProcessRunning(context);
@@ -164,24 +166,30 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
 
     public async Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
-        // Cancellation must precede the lifecycle wait: START owns that semaphore.
-        lock (connectionLock) pendingConnection?.Cancel();
-        CancelRecovery();
-        await lifecycle.WaitAsync(cancellationToken);
+        Interlocked.Increment(ref explicitDisconnects);
         try
         {
-            if (status.State == VpnConnectionState.Disconnected && !AndroidVpnRuntimeState.IsVpnProcessAlive(context)) return;
-            var observe = status.State == VpnConnectionState.Connected;
-            if (observe) networkRecovery.Begin(networkCallback?.SingleAvailableNetworkHandle);
-            SetStatus(new(VpnConnectionState.Disconnecting, "Останавливаем VPN…"));
+            // Cancellation must precede the lifecycle wait: START owns that semaphore.
+            lock (connectionLock) pendingConnection?.Cancel();
+            CancelRecovery();
             StopHealthMonitor();
-            var stopped = false;
-            try { await StopCoreAsync(cancellationToken, observe); stopped = true; }
-            finally { if (observe) networkRecovery.StopFinished(stopped); }
-            activeProfile = null;
-            SetStatus(new(VpnConnectionState.Disconnected, "VPN отключён."));
+            await lifecycle.WaitAsync(cancellationToken);
+            try
+            {
+                if (status.State == VpnConnectionState.Disconnected && !AndroidVpnRuntimeState.IsVpnProcessAlive(context)) return;
+                var observe = status.State == VpnConnectionState.Connected;
+                if (observe) networkRecovery.Begin(networkCallback?.SingleAvailableNetworkHandle);
+                SetStatus(new(VpnConnectionState.Disconnecting, "Останавливаем VPN…"));
+                StopHealthMonitor();
+                var stopped = false;
+                try { await StopCoreAsync(cancellationToken, observe); stopped = true; }
+                finally { if (observe) networkRecovery.StopFinished(stopped); }
+                activeProfile = null;
+                SetStatus(new(VpnConnectionState.Disconnected, "VPN отключён."));
+            }
+            finally { lifecycle.Release(); }
         }
-        finally { lifecycle.Release(); }
+        finally { Interlocked.Decrement(ref explicitDisconnects); }
     }
 
     public async Task SwitchAsync(ImportedProfile profile, CancellationToken cancellationToken = default)
@@ -251,6 +259,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         UnregisterNetworkMonitor();
         networkRecovery.Dispose();
         AndroidVpnServiceBridge.StatusReceived -= OnServiceStatusReceived;
+        AndroidVpnServiceBridge.ExternalStopReceived -= OnExternalStopReceived;
         lifetime.Dispose();
         lifecycle.Dispose();
     }
@@ -560,7 +569,7 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
         lock (connectionLock)
         {
             var profile = activeProfile;
-            if (profile is null || recoveryCancellation is not null || pendingConnection is not null || disposed) return;
+            if (profile is null || recoveryCancellation is not null || pendingConnection is not null || disposed || Volatile.Read(ref explicitDisconnects) != 0) return;
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             recoveryCancellation = cancellation;
             recoveryTask = RecoverAndClearAsync(profile, requestedProcessId, boundNetwork, cancellation);
@@ -625,6 +634,16 @@ public sealed class AndroidVpnEngine : IProfileVpnEngine
             recoveryCancellation?.Cancel();
             recoveryCancellation = null;
         }
+    }
+
+    private void OnExternalStopReceived()
+    {
+        // OS permission revocation or a legacy notification stop bypassed the
+        // controller. Cancel its whole operation, not just the native attempt.
+        lock (connectionLock) pendingConnection?.Cancel();
+        CancelRecovery();
+        StopHealthMonitor();
+        activeProfile = null;
     }
 
     private void OnServiceStatusReceived(object? sender, VpnStatus value)
